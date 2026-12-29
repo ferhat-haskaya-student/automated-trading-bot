@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Automated crypto trading bot with backtesting, a strategy optimizer, and paper trading"
 requires-python = ">=3.13"
 dependencies = [
+    "alpaca-py==0.45.0",
     "python-dotenv==1.2.5",
 ]
 

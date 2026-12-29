@@ -134,12 +134,26 @@ def test_unknown_setting_gives_error(tmp_path: Path) -> None:
     [
         ('symbol = "BTC/USD"', 'symbol = ""', "market.symbol"),
         ('symbol = "BTC/USD"', "symbol = 5", "market.symbol"),
-        ('bar_size = "1Min"', 'bar_size = " "', "market.bar_size"),
     ],
 )
 def test_empty_text_gives_error(tmp_path: Path, old_text: str, new_text: str, setting: str) -> None:
-    """Check that symbol and bar_size must be text that is not empty."""
+    """Check that the symbol must be text that is not empty."""
     check_error(tmp_path, old_text, new_text, setting)
+
+
+@pytest.mark.parametrize("bar_size", ["1Min", "5Min", "15Min", "1Hour", "1Day"])
+def test_allowed_bar_size_is_loaded(tmp_path: Path, bar_size: str) -> None:
+    """Check that every allowed bar size can be used."""
+    new_text = f'bar_size = "{bar_size}"'
+    settings_path = write_changed_settings(tmp_path, 'bar_size = "1Min"', new_text)
+    assert load_settings(settings_path).market.bar_size == bar_size
+
+
+@pytest.mark.parametrize("bad_value", ['"2Min"', '"1min"', '" "', "5"])
+def test_wrong_bar_size_lists_allowed_values(tmp_path: Path, bad_value: str) -> None:
+    """Check that the error for a wrong bar size lists the allowed values."""
+    expected_text = "market.bar_size must be one of these values: 1Min, 5Min, 15Min, 1Hour, 1Day"
+    check_error(tmp_path, 'bar_size = "1Min"', f"bar_size = {bad_value}", expected_text)
 
 
 @pytest.mark.parametrize(

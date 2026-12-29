@@ -5,7 +5,7 @@
 [market]
 # The coin to trade and the currency it is priced in.
 symbol = "BTC/USD"
-# How much time one price bar covers.
+# How much time one price bar covers: "1Min", "5Min", "15Min", "1Hour", or "1Day".
 bar_size = "1Min"
 # Where the price data comes from. Only "alpaca" is supported so far.
 source = "alpaca"
@@ -38,6 +38,7 @@ initial_cash = 10000
 # The start date of the backtest, written as year-month-day.
 start = "2025-11-01"
 # The end date of the backtest. It must be after the start date.
+# The end date itself is not included, so the last day is the day before it.
 end = "2026-11-01"
 
 [optimizer]

@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 SUPPORTED_SOURCE = "alpaca"
 SUPPORTED_STRATEGY = "ma_crossover"
+ALLOWED_BAR_SIZES = ("1Min", "5Min", "15Min", "1Hour", "1Day")
 
 
 class ConfigError(Exception):
@@ -143,7 +144,7 @@ def build_market(values: dict) -> MarketSettings:
     check_setting_names("market", values, MarketSettings)
     return MarketSettings(
         symbol=check_text("market.symbol", values["symbol"]),
-        bar_size=check_text("market.bar_size", values["bar_size"]),
+        bar_size=check_bar_size("market.bar_size", values["bar_size"]),
         source=check_supported("market.source", values["source"], SUPPORTED_SOURCE),
     )
 
@@ -247,6 +248,13 @@ def check_text(name: str, value: object) -> str:
     """Check that a value is text and not empty."""
     if not isinstance(value, str) or value.strip() == "":
         raise ConfigError(f"{name} must be text in quotes and must not be empty")
+    return value
+
+
+def check_bar_size(name: str, value: object) -> str:
+    """Check that a value is one of the allowed bar sizes."""
+    if value not in ALLOWED_BAR_SIZES:
+        raise ConfigError(f"{name} must be one of these values: {', '.join(ALLOWED_BAR_SIZES)}")
     return value
 
 
