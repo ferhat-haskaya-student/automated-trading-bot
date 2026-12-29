@@ -35,3 +35,18 @@ jobs:
 
       - name: Run the tests
         run: pytest
+
+  docker:
+    # Build the image only when the code passed all checks.
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        # GitHub sets GITHUB_SHA to the current commit.
+        run: docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t tradingbot .
+
+      - name: Check that the image starts
+        run: docker run --rm tradingbot --version

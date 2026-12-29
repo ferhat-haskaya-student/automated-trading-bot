@@ -1,0 +1,9 @@
+# Ignore everything first, then allow only what the image needs.
+# This keeps keys, settings, and data out of the image.
+*
+!pyproject.toml
+!src
+
+# Files that Python creates inside src
+**/__pycache__
+**/*.egg-info
