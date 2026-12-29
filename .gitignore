@@ -1,0 +1,17 @@
+# Secrets
+.env
+
+# Generated data and reports
+data/
+reports/
+
+# Virtual environment
+.venv/
+
+# Python build files
+__pycache__/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
