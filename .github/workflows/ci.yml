@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# The checks only read the code, so they get no other rights.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          # The quotes keep the version as text. Without them, 3.10 would be read as 3.1.
+          python-version: "3.13"
+          # Keep downloaded packages between runs, until pyproject.toml changes.
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the project with its dev tools
+        run: pip install -e ".[dev]"
+
+      - name: Check the code with Ruff
+        run: ruff check .
+
+      - name: Check the formatting with Ruff
+        run: ruff format --check .
+
+      - name: Run the tests
+        run: pytest
