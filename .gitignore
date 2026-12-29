@@ -1,6 +1,9 @@
 # Secrets
 .env
 
+# Personal settings, copied from settings.example.toml
+settings.toml
+
 # Generated data and reports
 data/
 reports/
