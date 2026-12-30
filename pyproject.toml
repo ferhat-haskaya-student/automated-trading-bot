@@ -9,6 +9,7 @@ description = "Automated crypto trading bot with backtesting, a strategy optimiz
 requires-python = ">=3.13"
 dependencies = [
     "alpaca-py==0.45.0",
+    "pyarrow==26.0.1",
     "python-dotenv==1.2.5",
 ]
 

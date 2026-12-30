@@ -3,7 +3,7 @@
 import os
 import tomllib
 from dataclasses import dataclass, fields
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,7 +11,14 @@ from dotenv import load_dotenv
 
 SUPPORTED_SOURCE = "alpaca"
 SUPPORTED_STRATEGY = "ma_crossover"
-ALLOWED_BAR_SIZES = ("1Min", "5Min", "15Min", "1Hour", "1Day")
+BAR_LENGTHS = {
+    "1Min": timedelta(minutes=1),
+    "5Min": timedelta(minutes=5),
+    "15Min": timedelta(minutes=15),
+    "1Hour": timedelta(hours=1),
+    "1Day": timedelta(days=1),
+}
+ALLOWED_BAR_SIZES = tuple(BAR_LENGTHS)
 
 
 class ConfigError(Exception):
@@ -131,7 +138,9 @@ def read_api_key(name: str) -> str:
 def read_settings_file(path: Path) -> dict:
     """Read the TOML file and return its content."""
     if not path.is_file():
-        raise ConfigError(f"Settings file not found: {path}")
+        raise ConfigError(
+            f"Settings file not found: {path}. Copy settings.example.toml to {path.name} first"
+        )
     try:
         with path.open("rb") as file:
             return tomllib.load(file, parse_float=Decimal)

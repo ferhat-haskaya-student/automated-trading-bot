@@ -1,13 +1,17 @@
 """Tests for the download from Alpaca, with fake clients instead of the internet."""
 
 import logging
+import threading
 import traceback
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from alpaca.common.exceptions import APIError
+from alpaca.data.historical import CryptoHistoricalDataClient
 from requests import Response
 from requests.exceptions import (
     ChunkedEncodingError,
@@ -22,6 +26,7 @@ from tradingbot.config import ALLOWED_BAR_SIZES
 from tradingbot.feeds.alpaca_download import (
     TIME_FRAMES,
     DownloadError,
+    add_time_limit,
     create_data_client,
     create_trading_client,
     download_bars,
@@ -88,6 +93,40 @@ class FakeRateLimiter:
         self.wait_count += 1
 
 
+class SilentHandler(BaseHTTPRequestHandler):
+    """Act like a server that stops answering."""
+
+    # Tests change this to stop in the middle of an answer instead of before it.
+    sends_first_part = False
+    test_is_finished = threading.Event()
+
+    def do_GET(self) -> None:
+        """Send nothing or only the first part, and then wait for the end of the test."""
+        if self.sends_first_part:
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"{")
+        self.test_is_finished.wait(timeout=10)
+
+    def log_message(self, *arguments: object) -> None:
+        """Keep the test output free of server messages."""
+
+
+@pytest.fixture
+def silent_server_url() -> Iterator[str]:
+    """Run a local server that stops answering and return its address."""
+    SilentHandler.test_is_finished.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SilentHandler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    SilentHandler.test_is_finished.set()
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
 def make_raw_bar(bar_time: str, close: float = 101) -> dict:
     """Create a raw bar with the given time and close price."""
     return {"t": bar_time, "o": 100, "h": 102, "l": 99, "c": close, "v": 0.5}
@@ -113,7 +152,7 @@ def check_error(error: DownloadError, expected_text: str) -> None:
 
 ERROR_CASES = [
     (ConnectionError(FAKE_KEY), "No connection"),
-    (Timeout(FAKE_KEY), "No connection"),
+    (Timeout(FAKE_KEY), "did not answer in time"),
     (ChunkedEncodingError(FAKE_KEY), "No connection"),
     (InvalidHeader(FAKE_KEY), "API keys"),
     (make_api_error(401), "API keys"),
@@ -136,6 +175,7 @@ def test_data_client_has_no_keys_and_gives_raw_data() -> None:
     client = create_data_client()
     assert client._api_key is None
     assert client._use_raw_data is True
+    assert client._session.get_adapter(client._base_url).timeout_seconds == 30
 
 
 def test_trading_client_uses_the_paper_account(
@@ -148,6 +188,19 @@ def test_trading_client_uses_the_paper_account(
     assert client._api_key == FAKE_KEY
     assert client._use_raw_data is True
     assert client._base_url == "https://paper-api.alpaca.markets"
+    assert client._session.get_adapter(client._base_url).timeout_seconds == 30
+
+
+@pytest.mark.parametrize("sends_first_part", [False, True])
+def test_silent_server_gives_timeout_error(
+    silent_server_url: str, monkeypatch: pytest.MonkeyPatch, sends_first_part: bool
+) -> None:
+    """Check that the download stops when the server stops before or during its answer."""
+    monkeypatch.setattr(SilentHandler, "sends_first_part", sends_first_part)
+    client = CryptoHistoricalDataClient(raw_data=True, url_override=silent_server_url)
+    add_time_limit(client, 0.2)
+    with pytest.raises(DownloadError, match="did not answer in time"):
+        run_download(client, date(2025, 11, 1), date(2025, 11, 2))
 
 
 def test_instrument_is_read() -> None:

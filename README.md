@@ -10,22 +10,23 @@ It never uses real money.
 
 | Works now | Planned |
 |---|---|
-| The `tradingbot` command, which shows its help text and version | Price download |
-| Settings file with checks | Backtest with a report |
-| Logging | Strategy optimizer |
-| Automatic checks on GitHub | Live paper trading |
-| Docker image | Polish stock backtests |
-| | Dashboard |
+| Price download from Alpaca | Backtest with a report |
+| Settings file with checks | Strategy optimizer |
+| Logging in the terminal and in daily files | Live paper trading |
+| Automatic checks on GitHub | Polish stock backtests |
+| Docker image | Dashboard |
 
-The code for the settings and the logging is built and tested, but the `tradingbot` command does not use it yet.
-The first feature that will use it is the price download.
+The price download already uses the settings and the logging.
+Some settings, such as the strategy and the risk limits, are checked but not used yet.
 
 ## Requirements
 
 You need one of these two options.
 
 - Python 3.13 or newer and Git
-- Git and Docker, without Python
+- Git and Docker, without Python (only for the help text and the version, not for the price download)
+
+The price download also needs free API keys for an Alpaca paper trading account.
 
 ## Setup
 
@@ -108,19 +109,62 @@ Each value is explained by a comment in the file.
 | `strategy` | The trading strategy and its two moving average lengths |
 | `risk` | Limits for position size and losses, in percent |
 | `fees` | The trading fee, in percent |
-| `backtest` | The starting money and the dates of a backtest |
+| `backtest` | The starting money and the dates of a backtest, which are also the dates of the price download |
 | `optimizer` | The values that the optimizer will try |
 | `alpaca` | The limit for requests to Alpaca |
 
 The file `.env` is for the two Alpaca API keys.
-The keys are not needed today, because no command uses them yet.
-You can leave them empty for now.
-When you add keys later, use only paper trading keys.
+The price download needs them to read the details of the coin.
+Create the keys in the paper trading account on the Alpaca website and write them into the file.
+Use only paper trading keys.
 
 Both copies stay on your computer.
 Git ignores them, and they are not copied into the Docker image.
 
+## Download prices
+
+Do the steps in [Setup](#setup) and [Settings](#settings) first.
+Then run this command in the project folder, with the virtual environment activated.
+
+```
+tradingbot download
+```
+
+The coin, the bar size, and the dates come from `settings.toml`.
+The end date itself is not included, and it must not be after today in UTC.
+One year of 1-minute bars takes about one minute and needs about 23 MB.
+
+While it runs, the command shows one line for each finished month.
+At the end it prints a summary like this one.
+
+```
+Download finished
+Coin:         BTC/USD
+Bar size:     1Min
+Dates:        2025-11-01 to 2026-11-01 (not included)
+Bars saved:   510360
+Bars missing: 15240 of 525600
+File:         data\history\alpaca\BTC-USD_1Min.parquet
+```
+
+| Line | What it means |
+|---|---|
+| `Dates` | The first day and the end date, which is not included |
+| `Bars saved` | The number of price bars in the file |
+| `Bars missing` | How many bars a complete period would have in addition. Alpaca did not send them, or they were broken and skipped |
+| `File` | Where the prices are saved |
+
+Some missing bars are normal, because Alpaca does not have a bar for every minute.
+Each skipped bar is shown as a warning with its time and the reason.
+
+A new download with the same coin and bar size replaces the old file, but only when it is complete.
+After an error or Ctrl+C, the old file stays as it was.
+All messages are also saved in `data/logs`, with one file per UTC day.
+
 ## Run with Docker
+
+The Docker image is only for the help text and the version so far.
+To download prices, use Python.
 
 Run these commands in the project folder.
 They are the same on Windows, Linux, and macOS.
@@ -180,12 +224,27 @@ automated-trading-bot/
 │       ├── __init__.py            package version
 │       ├── cli.py                 the tradingbot command
 │       ├── config.py              loads and checks settings and keys
-│       └── logging_setup.py       log messages in the terminal and daily files
+│       ├── logging_setup.py       log messages in the terminal and daily files
+│       ├── models.py              data types for coins and price bars
+│       ├── numbers.py             exact numbers for prices and amounts
+│       ├── ratelimit.py           pause between requests
+│       ├── storage.py             saves price bars to files and reads them
+│       └── feeds/
+│           ├── __init__.py        marks the folder as a package
+│           ├── alpaca_download.py downloads past prices from Alpaca
+│           └── bar_checks.py      finds broken price bars
 ├── tests/
+│   ├── integration/
+│   │   └── test_download_command.py  tests for the whole download command
 │   └── unit/
-│       ├── test_cli.py            tests for the command
+│       ├── test_alpaca_download.py   tests for the download
+│       ├── test_bar_checks.py     tests for finding broken bars
+│       ├── test_cli.py            tests for the version option
 │       ├── test_config.py         tests for settings and keys
-│       └── test_logging_setup.py  tests for logging
+│       ├── test_logging_setup.py  tests for logging
+│       ├── test_numbers.py        tests for exact numbers
+│       ├── test_ratelimit.py      tests for the pause between requests
+│       └── test_storage.py        tests for saving and reading files
 ├── .dockerignore                  keeps private files out of the image
 ├── .env.example                   example file for the API keys
 ├── .gitattributes                 line ending rules for Git
@@ -195,3 +254,6 @@ automated-trading-bot/
 ├── README.md                      this file
 └── settings.example.toml          example settings with comments
 ```
+
+The download creates the folder `data/` for prices and logs.
+Git ignores this folder.

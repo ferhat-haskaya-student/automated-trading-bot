@@ -12,6 +12,8 @@ from alpaca.data.historical import CryptoHistoricalDataClient
 from alpaca.data.requests import CryptoBarsRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 from alpaca.trading.client import TradingClient
+from requests import PreparedRequest, Response
+from requests.adapters import HTTPAdapter
 from requests.exceptions import (
     ChunkedEncodingError,
     ConnectionError,
@@ -31,6 +33,7 @@ logger = logging.getLogger(__name__)
 # Alpaca sends at most 10000 bars per answer, and 5 days have 7200 bars of one minute.
 BLOCK_LENGTH = timedelta(days=5)
 ONE_SECOND = timedelta(seconds=1)
+REQUEST_TIMEOUT_SECONDS = 30
 
 TIME_FRAMES = {
     "1Min": TimeFrame(1, TimeFrameUnit.Minute),
@@ -40,7 +43,7 @@ TIME_FRAMES = {
     "1Day": TimeFrame(1, TimeFrameUnit.Day),
 }
 
-CONNECTION_ERRORS = (ConnectionError, Timeout, ChunkedEncodingError)
+CONNECTION_ERRORS = (ConnectionError, ChunkedEncodingError)
 # These errors appear when a key contains characters that cannot be sent.
 KEY_FORMAT_ERRORS = (InvalidHeader, UnicodeEncodeError)
 # The Alpaca library raises ValueError when it does not understand an answer.
@@ -51,15 +54,43 @@ class DownloadError(Exception):
     """A problem while getting data from Alpaca."""
 
 
+class TimeoutAdapter(HTTPAdapter):
+    """Send requests with a time limit."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        """Remember the time limit."""
+        super().__init__()
+        self.timeout_seconds = timeout_seconds
+
+    def send(self, request: PreparedRequest, **options: object) -> Response:
+        """Send one request with the time limit."""
+        options["timeout"] = self.timeout_seconds
+        return super().send(request, **options)
+
+
+def add_time_limit(client: CryptoHistoricalDataClient | TradingClient, seconds: float) -> None:
+    """Stop every request of a client when Alpaca sends nothing for the given time."""
+    # alpaca-py has no setting for a time limit and sends its requests without one.
+    # If Alpaca stopped answering, the program would wait forever.
+    # The session is the only place where the limit can be added from outside.
+    adapter = TimeoutAdapter(seconds)
+    client._session.mount("https://", adapter)
+    client._session.mount("http://", adapter)
+
+
 def create_data_client() -> CryptoHistoricalDataClient:
     """Create the client for past prices, which works without keys."""
-    return CryptoHistoricalDataClient(raw_data=True)
+    client = CryptoHistoricalDataClient(raw_data=True)
+    add_time_limit(client, REQUEST_TIMEOUT_SECONDS)
+    return client
 
 
 def create_trading_client(env_path: Path) -> TradingClient:
     """Create the client for the paper trading account."""
     api_key, secret_key = load_api_keys(env_path)
-    return TradingClient(api_key=api_key, secret_key=secret_key, paper=True, raw_data=True)
+    client = TradingClient(api_key=api_key, secret_key=secret_key, paper=True, raw_data=True)
+    add_time_limit(client, REQUEST_TIMEOUT_SECONDS)
+    return client
 
 
 def get_instrument(client: TradingClient, symbol: str) -> Instrument:
@@ -162,6 +193,9 @@ def log_finished_month(block_start: datetime, block_end: datetime) -> None:
 
 def create_download_error(error: Exception, symbol: str) -> DownloadError:
     """Turn an error from the Alpaca library into a clear message without keys."""
+    # The time limit comes first, because some of its errors are also connection errors.
+    if is_timeout(error):
+        return DownloadError("Alpaca did not answer in time. Try again later")
     if isinstance(error, CONNECTION_ERRORS):
         return DownloadError("No connection to Alpaca. Check the internet and try again")
     if isinstance(error, KEY_FORMAT_ERRORS):
@@ -174,6 +208,12 @@ def create_download_error(error: Exception, symbol: str) -> DownloadError:
         return create_unknown_coin_error(symbol)
     # Only the status code is shown, because the full error can hold the keys.
     return DownloadError(f"Alpaca refused the request with status code {error.status_code}")
+
+
+def is_timeout(error: Exception) -> bool:
+    """Tell whether a request was stopped by the time limit."""
+    # When an answer stops in the middle, requests raises a ConnectionError with this text.
+    return isinstance(error, Timeout) or "Read timed out" in str(error)
 
 
 def create_wrong_keys_error() -> DownloadError:
