@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,12 +18,19 @@ from tradingbot.feeds.alpaca_download import (
     get_instrument,
 )
 from tradingbot.logging_setup import setup_logging
+from tradingbot.optimizer import optimize, test_current_settings
+from tradingbot.optimizer_report import (
+    create_optimizer_report,
+    format_optimizer_report,
+    save_optimizer_report,
+)
 from tradingbot.ratelimit import RateLimiter
 from tradingbot.report import (
     create_report,
     find_trades,
     format_report,
     read_run_data,
+    read_used_prices,
     save_report,
 )
 from tradingbot.storage import StorageError, get_history_path, save_bars
@@ -48,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", title="commands")
     commands.add_parser("download", help="download past prices and save them to a file")
     commands.add_parser("backtest", help="test the strategy on saved prices and save a report")
+    commands.add_parser("optimize", help="search for better windows on saved prices")
     return parser
 
 
@@ -60,6 +69,9 @@ def main() -> int:
         return run_command(arguments.command, download_prices)
     if arguments.command == "backtest":
         return run_command(arguments.command, backtest_strategy)
+    if arguments.command == "optimize":
+        # This name is used in the message after Ctrl+C.
+        return run_command("optimizer", optimize_strategy)
     parser.print_help()
     return 0
 
@@ -142,3 +154,29 @@ def backtest_strategy() -> None:
     print(format_report(report))
     print(f"Report file:        {report_path}")
     print(f"Trades file:        {trades_path}")
+
+
+def optimize_strategy() -> None:
+    """Search for the best windows, print the report, and save it."""
+    run_time = datetime.now(UTC)
+    # Unlike the clock time, this counter is not changed when the clock is corrected.
+    start_seconds = time.monotonic()
+    settings = load_settings(SETTINGS_PATH)
+    market = settings.market
+    history_path = get_history_path(DATA_FOLDER, market.source, market.symbol, market.bar_size)
+    round_results = optimize(settings, DATA_FOLDER)
+    rounds = [result.round for result in round_results]
+    current_result = test_current_settings(settings, history_path, rounds)
+    prices = read_used_prices(history_path, rounds[0].test_start, rounds[-1].test_end)
+    report = create_optimizer_report(settings, round_results, current_result, prices)
+    report_path, rounds_path = save_optimizer_report(report, REPORT_FOLDER, run_time)
+    print(format_optimizer_report(report))
+    print(f"Report file:         {report_path}")
+    print(f"Rounds file:         {rounds_path}")
+    print(f"Time taken:          {format_duration(time.monotonic() - start_seconds)}")
+
+
+def format_duration(seconds: float) -> str:
+    """Return a duration such as 2 min 5 s."""
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes} min {rest} s"

@@ -14,24 +14,23 @@ A loss is a normal result of a backtest, and a good result on past prices says n
 
 | Works now | Planned |
 |---|---|
-| Price download from Alpaca | Strategy optimizer |
-| Backtest with a report | Live paper trading |
-| Settings file with checks | Polish stock backtests |
-| Logging in the terminal and in daily files | Dashboard |
+| Price download from Alpaca | Live paper trading |
+| Backtest with a report | Polish stock backtests |
+| Strategy optimizer | Dashboard |
+| Settings file with checks | |
+| Logging in the terminal and in daily files | |
 | Automatic checks on GitHub | |
 | Docker image | |
-
-The settings for the optimizer are checked but not used yet.
 
 ## Requirements
 
 You need one of these two options.
 
 - Python 3.13 or newer and Git
-- Git and Docker, without Python (only for the help text and the version, not for the price download or the backtest)
+- Git and Docker, without Python (only for the help text and the version, not for the price download, the backtest, or the optimizer)
 
 The price download also needs free API keys for an Alpaca paper trading account.
-The backtest needs no keys, and you can [try it with sample prices](#try-it-without-an-alpaca-account).
+The backtest and the optimizer need no keys, and you can [try them with sample prices](#try-it-without-an-alpaca-account).
 
 ## Setup
 
@@ -115,12 +114,12 @@ Each value is explained by a comment in the file.
 | `risk` | Limits for position size and losses, in percent |
 | `fees` | The trading fee, in percent |
 | `backtest` | The starting money and the dates of a backtest, which are also the dates of the price download |
-| `optimizer` | The values that the optimizer will try |
+| `optimizer` | The window lengths that the optimizer tries, the days of its rounds, and the trades that a pair needs |
 | `alpaca` | The limit for requests to Alpaca |
 
 The file `.env` is for the two Alpaca API keys.
 The price download needs them to read the details of the coin.
-The backtest does not need them.
+The backtest and the optimizer do not need them.
 Create the keys in the paper trading account on the Alpaca website and write them into the file.
 Use only paper trading keys.
 
@@ -234,6 +233,107 @@ Every run is also saved in the database `data/trades.db`, with its settings, ord
 The same settings and prices always give the same result.
 Run only one backtest at a time, because a second one cannot write to the database until the first one is finished.
 
+## Find better settings
+
+The optimizer tries many pairs of window lengths for the moving averages and tests the best ones on new prices.
+[Download the prices](#download-prices) first, or use the [sample prices](#try-it-without-an-alpaca-account).
+Then run this command in the project folder, with the virtual environment activated.
+
+```
+tradingbot optimize
+```
+
+It needs no API keys and no internet.
+All values come from `settings.toml`, and the command never changes this file.
+A year of 1-minute bars can take a few minutes.
+While it runs, the command shows one line for each trained round.
+After Ctrl+C it can take some seconds until it stops.
+
+### How the rounds work
+
+A pair of windows that was good on old prices can be bad on new ones.
+So the optimizer never tests a pair on the same days that were used to choose it.
+
+1. It splits the dates of the backtest into rounds. Each round has training days, followed by test days.
+2. On the training days it tries every pair and chooses the one with the highest value at the end. Pairs with fewer trades than `min_trades` are ignored.
+3. On the test days it trades with the chosen pair. These prices were not used for choosing.
+4. The next round starts later by the number of test days, so the tests follow each other without a gap.
+
+Every training starts with the same money.
+Every test starts with the money that the test before it had at its end.
+Days at the end that are not enough for a complete round are not used.
+
+### The report
+
+This is the report for the made-up sample prices.
+
+```
+Optimizer finished
+Coin:                SAMPLE/USD
+Strategy:            ma_crossover
+Bar size:            1Min
+Training days:       3 per round
+Test days:           1 per round
+Window pairs:        27
+
+Round  First test day  Last test day  Windows     Training      Test  Trades
+    1  2025-11-04      2025-11-04     20 and 100    -1.40%    -0.29%       7
+    2  2025-11-05      2025-11-05     25 and 100    -1.52%    -0.38%       9
+    3  2025-11-06      2025-11-06     25 and 80     -1.21%    -0.64%       9
+    4  2025-11-07      2025-11-07     30 and 100    -1.00%    -0.29%       7
+
+Tested days:         2025-11-04 to 2025-11-07
+Start value:         10,000.00 USD
+End value:           9,840.71 USD
+Profit or loss:      -159.29 USD (-1.59%)
+Test trades:         32
+Rounds with a gain:  0 of 4
+Average test result: -0.40%
+Standard deviation:  0.14%
+
+For comparison, on the same days
+Current windows:     10 and 30
+Current end value:   9,442.59 USD (-5.57%)
+Current trades:      109
+Coin price change:   -6.60%
+
+Recommended windows: 30 and 100
+You can write these windows into settings.toml, as short_window and long_window.
+All results are after fees. Past results are no promise for the future.
+Report file:         reports\optimizer_2026-12-31_14-05-09.json
+Rounds file:         reports\optimizer_2026-12-31_14-05-09_rounds.csv
+Time taken:          0 min 2 s
+```
+
+**The recommended windows can still lose money.**
+In this example every round ends with a loss, and the recommended windows only lose less than the current ones.
+
+| Part | What it means |
+|---|---|
+| `Training days`, `Test days` | The number of days in each round |
+| `Window pairs` | How many pairs were tried in each training |
+| `Windows` | The pair that was chosen in this round, or `none` if no pair had enough trades. Then nothing is traded in the test |
+| `Training` | The result of the chosen pair on the training days |
+| `Test` | The result of the same pair on the test days. This is the more honest number |
+| `Trades` | The number of finished trades on the test days |
+| `Tested days` | The first and the last day of all tests |
+| `Start value`, `End value` | The money before the first test and after the last one |
+| `Profit or loss` | The end value minus the start value |
+| `Test trades` | The finished trades of all tests together |
+| `Rounds with a gain` | How many tests ended with more money than they started with |
+| `Average test result` | The average of the numbers in the column `Test` |
+| `Standard deviation` | How different the test results are from each other. A small number means that they are similar |
+| `Current windows` | The windows from the `strategy` section of `settings.toml` |
+| `Current end value`, `Current trades` | What these windows would have done on all test days in one go |
+| `Coin price change` | How much the price of the coin changed on the test days |
+| `Recommended windows` | The chosen pair of the last round, because it was trained on the newest prices |
+| `Report file` | The same report with exact numbers |
+| `Rounds file` | A table with one line for each round |
+| `Time taken` | How long the command ran |
+
+Coins that are still held at the end of a test are counted as sold at the last price, with the fee.
+The time in the file names is the start of the run in UTC.
+
 ## Try it without an Alpaca account
 
 The folder `sample_data` has seven days of made-up prices for a coin that does not exist.
@@ -252,6 +352,7 @@ Copy-Item sample_data\sample_settings.toml settings.toml
 New-Item -ItemType Directory -Force data\history\alpaca
 Copy-Item sample_data\SAMPLE-USD_1Min.parquet data\history\alpaca
 tradingbot backtest
+tradingbot optimize
 ```
 
 Linux or macOS
@@ -261,17 +362,19 @@ cp sample_data/sample_settings.toml settings.toml
 mkdir -p data/history/alpaca
 cp sample_data/SAMPLE-USD_1Min.parquet data/history/alpaca/
 tradingbot backtest
+tradingbot optimize
 ```
 
-The numbers should be the same as in [Run a backtest](#run-a-backtest).
-Only the run number is higher if you already ran a backtest before.
+The numbers should be the same as in [Run a backtest](#run-a-backtest) and [Find better settings](#find-better-settings).
+Only the run number, the names of the optimizer files, and the time taken can be different.
+The sample settings use only 3 training days and 1 test day, because the sample has only seven days.
 
 To use real prices later, copy `settings.example.toml` to `settings.toml` again and follow [Download prices](#download-prices).
 
 ## Run with Docker
 
 The Docker image is only for the help text and the version so far.
-To download prices or run a backtest, use Python.
+To download prices, run a backtest, or use the optimizer, use Python.
 
 Run these commands in the project folder.
 They are the same on Windows, Linux, and macOS.
@@ -341,6 +444,8 @@ automated-trading-bot/
 │       ├── logging_setup.py       log messages in the terminal and daily files
 │       ├── models.py              data types for coins, prices, orders, and trades
 │       ├── numbers.py             exact numbers for prices and amounts
+│       ├── optimizer.py           searches for the best windows in rounds
+│       ├── optimizer_report.py    creates the report of the optimizer
 │       ├── ratelimit.py           pause between requests
 │       ├── report.py              creates the report of a backtest
 │       ├── risk.py                risk rules that are checked before every buy
@@ -354,7 +459,8 @@ automated-trading-bot/
 │       │   ├── alpaca_download.py downloads past prices from Alpaca
 │       │   ├── bar_checks.py      finds broken price bars
 │       │   ├── base.py            what every price feed must have
-│       │   └── history.py         gives the saved bars between two dates
+│       │   ├── history.py         gives the saved bars between two dates
+│       │   └── memory.py          gives bars from a list
 │       ├── recorders/
 │       │   ├── __init__.py        marks the folder as a package
 │       │   ├── base.py            the methods that every recorder must have
@@ -369,7 +475,9 @@ automated-trading-bot/
 │   │   ├── test_backtest.py          tests for a backtest from file to database
 │   │   ├── test_backtest_command.py  tests for the whole backtest command
 │   │   ├── test_download_command.py  tests for the whole download command
-│   │   └── test_engine.py            tests for the engine with all its parts
+│   │   ├── test_engine.py            tests for the engine with all its parts
+│   │   ├── test_optimize_command.py  tests for the whole optimize command
+│   │   └── test_optimizer.py         tests for the optimizer with the sample prices
 │   └── unit/
 │       ├── test_alpaca_download.py   tests for the download
 │       ├── test_bar_checks.py        tests for finding broken bars
@@ -381,8 +489,10 @@ automated-trading-bot/
 │       ├── test_logging_setup.py     tests for logging
 │       ├── test_ma_crossover.py      tests for the strategy
 │       ├── test_numbers.py           tests for exact numbers
+│       ├── test_optimizer.py         tests for the single steps of the optimizer
+│       ├── test_optimizer_report.py  tests for the optimizer report
 │       ├── test_ratelimit.py         tests for the pause between requests
-│       ├── test_report.py            tests for the report
+│       ├── test_report.py            tests for the backtest report
 │       ├── test_risk.py              tests for the risk rules
 │       ├── test_simulated_broker.py  tests for the simulated broker
 │       ├── test_sqlite_recorder.py   tests for saving runs in the database

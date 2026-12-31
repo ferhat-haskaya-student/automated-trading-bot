@@ -9,6 +9,7 @@ description = "Automated crypto trading bot with backtesting, a strategy optimiz
 requires-python = ">=3.13"
 dependencies = [
     "alpaca-py==0.45.0",
+    "numpy==2.6.0",
     "pandas==3.1.2",
     "pyarrow==26.0.1",
     "python-dotenv==1.2.5",
@@ -28,6 +29,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Two test files in different folders can only have the same name with this import mode.
+addopts = "--import-mode=importlib"
 
 [tool.ruff]
 line-length = 100

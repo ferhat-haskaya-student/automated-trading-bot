@@ -49,9 +49,10 @@ short_range = [5, 30, 5]
 # Long window lengths to try, written as [from, to, step].
 long_range = [20, 100, 20]
 # Number of days used to find the best window lengths.
-train_days = 60
+# The sample has only 7 days, so both numbers of days are much smaller than for real prices.
+train_days = 3
 # Number of days after that used to test them on new data.
-test_days = 14
+test_days = 1
 # Ignore results that have fewer trades than this.
 min_trades = 10
 

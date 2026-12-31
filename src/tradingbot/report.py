@@ -103,13 +103,17 @@ def read_run_data(database_path: Path, data_folder: Path, run_id: int) -> RunDat
     if tables["runs"].empty:
         raise StorageError(f"There is no run {run_id} in {database_path}")
     settings = json.loads(tables["runs"]["settings"].iloc[0])
+    market = settings["market"]
+    start = date.fromisoformat(settings["backtest"]["start"])
+    end = date.fromisoformat(settings["backtest"]["end"])
+    path = get_history_path(data_folder, market["source"], market["symbol"], market["bar_size"])
     return RunData(
         run_id=run_id,
         settings=settings,
         orders=tables["orders"],
         fills=tables["fills"],
         equity=tables["equity"],
-        prices=read_used_prices(data_folder, settings),
+        prices=read_used_prices(path, start, end),
     )
 
 
@@ -141,14 +145,12 @@ def read_table(connection: sqlite3.Connection, name: str, run_id: int) -> pd.Dat
     return table
 
 
-def read_used_prices(data_folder: Path, settings: dict) -> UsedPrices:
-    """Read the first open and the last close price of the used dates."""
-    market = settings["market"]
-    path = get_history_path(data_folder, market["source"], market["symbol"], market["bar_size"])
+def read_used_prices(path: Path, start: date, end: date) -> UsedPrices:
+    """Read the first open and the last close price between two dates. The end is not included."""
     price_step = read_instrument(path).price_step
     used_dates = [
-        ("time", ">=", get_midnight(settings["backtest"]["start"])),
-        ("time", "<", get_midnight(settings["backtest"]["end"])),
+        ("time", ">=", get_midnight(start)),
+        ("time", "<", get_midnight(end)),
     ]
     try:
         bars = pd.read_parquet(path, columns=["time", "open", "close"], filters=used_dates)
@@ -162,9 +164,9 @@ def read_used_prices(data_folder: Path, settings: dict) -> UsedPrices:
     )
 
 
-def get_midnight(date_text: str) -> datetime:
+def get_midnight(day: date) -> datetime:
     """Return the start of a day in UTC."""
-    return datetime.combine(date.fromisoformat(date_text), time.min, tzinfo=UTC)
+    return datetime.combine(day, time.min, tzinfo=UTC)
 
 
 def find_trades(fills: pd.DataFrame) -> list[Trade]:
@@ -327,7 +329,7 @@ def format_report(report: BacktestReport) -> str:
     return "\n".join(lines)
 
 
-def format_number(number: Decimal) -> str:
+def format_number(number: Decimal | float) -> str:
     """Return a number with two decimals and thousands separators."""
     return f"{number:,.2f}"
 
@@ -338,26 +340,33 @@ def save_report(
     """Save the report as JSON and the trades as CSV, and return both paths."""
     report_path = report_folder / f"run_{report.run_id}.json"
     trades_path = report_folder / f"run_{report.run_id}_trades.csv"
-    report_text = json.dumps(convert_to_texts(report), indent=2)
     # Without any trade there are no rows, so the column names have to be given.
     column_names = [field.name for field in fields(Trade)]
     trade_table = pd.DataFrame([convert_to_texts(trade) for trade in trades], columns=column_names)
-    try:
-        report_folder.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(report_text + "\n", encoding="utf-8")
-        trade_table.to_csv(trades_path, index=False)
-    except OSError as error:
-        raise StorageError(f"Could not save the report in {report_folder}: {error}") from error
+    save_files(convert_to_texts(report), report_path, trade_table, trades_path)
     return report_path, trades_path
 
 
-def convert_to_texts(record: BacktestReport | Trade) -> dict:
-    """Return the fields of a record, with exact numbers and times as text."""
+def save_files(values: dict, report_path: Path, table: pd.DataFrame, table_path: Path) -> None:
+    """Save the values of a report as JSON and its table as CSV, in the same folder."""
+    report_folder = report_path.parent
+    report_text = json.dumps(values, indent=2)
+    try:
+        report_folder.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(report_text + "\n", encoding="utf-8")
+        table.to_csv(table_path, index=False)
+    except OSError as error:
+        raise StorageError(f"Could not save the report in {report_folder}: {error}") from error
+
+
+def convert_to_texts(record: object) -> dict:
+    """Return the fields of a dataclass record, with exact numbers, dates, and times as text."""
     values = asdict(record)
     for name, value in values.items():
         if isinstance(value, Decimal):
             # The f avoids texts such as 1E-9.
             values[name] = f"{value:f}"
-        if isinstance(value, datetime):
+        # A datetime is also a date.
+        if isinstance(value, date):
             values[name] = value.isoformat()
     return values
