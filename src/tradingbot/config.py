@@ -11,11 +11,15 @@ from dotenv import load_dotenv
 
 SUPPORTED_SOURCE = "alpaca"
 SUPPORTED_STRATEGY = "ma_crossover"
+# The price file always holds bars of this size. Longer bars are built from them.
+SAVED_BAR_SIZE = "1Min"
+# The sizes that the strategy can trade on.
 BAR_LENGTHS = {
     "1Min": timedelta(minutes=1),
     "5Min": timedelta(minutes=5),
     "15Min": timedelta(minutes=15),
     "1Hour": timedelta(hours=1),
+    "2Hour": timedelta(hours=2),
     "1Day": timedelta(days=1),
 }
 ALLOWED_BAR_SIZES = tuple(BAR_LENGTHS)
@@ -73,11 +77,13 @@ class BacktestSettings:
 class OptimizerSettings:
     """The values the optimizer tries, with ranges as (from, to, step)."""
 
+    bar_sizes: tuple[str, ...]
     short_range: tuple[int, int, int]
     long_range: tuple[int, int, int]
     train_days: int
     test_days: int
     min_trades: int
+    can_stay_out: bool
 
 
 @dataclass(frozen=True)
@@ -205,11 +211,13 @@ def build_optimizer(values: dict) -> OptimizerSettings:
     """Check the optimizer section and return its settings."""
     check_setting_names("optimizer", values, OptimizerSettings)
     return OptimizerSettings(
+        bar_sizes=check_bar_sizes("optimizer.bar_sizes", values["bar_sizes"]),
         short_range=check_range("optimizer.short_range", values["short_range"]),
         long_range=check_range("optimizer.long_range", values["long_range"]),
         train_days=check_whole_number("optimizer.train_days", values["train_days"]),
         test_days=check_whole_number("optimizer.test_days", values["test_days"]),
         min_trades=check_whole_number("optimizer.min_trades", values["min_trades"]),
+        can_stay_out=check_true_or_false("optimizer.can_stay_out", values["can_stay_out"]),
     )
 
 
@@ -264,6 +272,28 @@ def check_bar_size(name: str, value: object) -> str:
     """Check that a value is one of the allowed bar sizes."""
     if value not in ALLOWED_BAR_SIZES:
         raise ConfigError(f"{name} must be one of these values: {', '.join(ALLOWED_BAR_SIZES)}")
+    return value
+
+
+def check_bar_sizes(name: str, value: object) -> tuple[str, ...]:
+    """Check that a list has only allowed bar sizes, and each one only once."""
+    if not isinstance(value, list) or len(value) == 0:
+        raise ConfigError(f'{name} must be a list with at least one bar size, such as ["1Min"]')
+    bar_sizes = []
+    for bar_size in value:
+        if bar_size not in ALLOWED_BAR_SIZES:
+            allowed_sizes = ", ".join(ALLOWED_BAR_SIZES)
+            raise ConfigError(f"{name} must have only these values: {allowed_sizes}")
+        if bar_size in bar_sizes:
+            raise ConfigError(f'{name} must not have "{bar_size}" twice')
+        bar_sizes.append(bar_size)
+    return tuple(bar_sizes)
+
+
+def check_true_or_false(name: str, value: object) -> bool:
+    """Check that a value is true or false."""
+    if not isinstance(value, bool):
+        raise ConfigError(f"{name} must be true or false, without quotes")
     return value
 
 

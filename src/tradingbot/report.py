@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from tradingbot.config import SAVED_BAR_SIZE
 from tradingbot.models import OrderStatus, Purpose, Side
 from tradingbot.numbers import int_to_price
 from tradingbot.storage import (
@@ -106,7 +107,7 @@ def read_run_data(database_path: Path, data_folder: Path, run_id: int) -> RunDat
     market = settings["market"]
     start = date.fromisoformat(settings["backtest"]["start"])
     end = date.fromisoformat(settings["backtest"]["end"])
-    path = get_history_path(data_folder, market["source"], market["symbol"], market["bar_size"])
+    path = get_history_path(data_folder, market["source"], market["symbol"], SAVED_BAR_SIZE)
     return RunData(
         run_id=run_id,
         settings=settings,

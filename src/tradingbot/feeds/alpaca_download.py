@@ -35,13 +35,8 @@ BLOCK_LENGTH = timedelta(days=5)
 ONE_SECOND = timedelta(seconds=1)
 REQUEST_TIMEOUT_SECONDS = 30
 
-TIME_FRAMES = {
-    "1Min": TimeFrame(1, TimeFrameUnit.Minute),
-    "5Min": TimeFrame(5, TimeFrameUnit.Minute),
-    "15Min": TimeFrame(15, TimeFrameUnit.Minute),
-    "1Hour": TimeFrame(1, TimeFrameUnit.Hour),
-    "1Day": TimeFrame(1, TimeFrameUnit.Day),
-}
+# This must be the same size as SAVED_BAR_SIZE in the settings module.
+SAVED_TIME_FRAME = TimeFrame(1, TimeFrameUnit.Minute)
 
 CONNECTION_ERRORS = (ConnectionError, ChunkedEncodingError)
 # These errors appear when a key contains characters that cannot be sent.
@@ -139,16 +134,15 @@ def split_into_blocks(start: date, end: date) -> list[tuple[datetime, datetime]]
 def download_bars(
     client: CryptoHistoricalDataClient,
     instrument: Instrument,
-    bar_size: str,
     start: date,
     end: date,
     rate_limiter: RateLimiter,
 ) -> Iterator[Bar]:
-    """Download the bars block by block and give back the good ones."""
+    """Download 1-minute bars block by block and give back the good ones."""
     last_time = None
     for block_start, block_end in split_into_blocks(start, end):
         rate_limiter.wait()
-        raw_bars = request_block(client, instrument.symbol, bar_size, block_start, block_end)
+        raw_bars = request_block(client, instrument.symbol, block_start, block_end)
         if len(raw_bars) == 0:
             logger.warning("Alpaca has no bars from %s to %s", block_start, block_end)
         for raw_bar in raw_bars:
@@ -165,14 +159,13 @@ def download_bars(
 def request_block(
     client: CryptoHistoricalDataClient,
     symbol: str,
-    bar_size: str,
     block_start: datetime,
     block_end: datetime,
 ) -> list[dict]:
     """Request the raw bars of one block from Alpaca."""
     request = CryptoBarsRequest(
         symbol_or_symbols=symbol,
-        timeframe=TIME_FRAMES[bar_size],
+        timeframe=SAVED_TIME_FRAME,
         start=block_start,
         end=block_end,
     )

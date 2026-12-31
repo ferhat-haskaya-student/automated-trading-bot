@@ -109,13 +109,28 @@ Each value is explained by a comment in the file.
 
 | Section | What it is for |
 |---|---|
-| `market` | The coin, the length of one price bar, and the source of the prices |
+| `market` | The coin, the size of the price bars that the strategy trades on, and the source of the prices |
 | `strategy` | The trading strategy and its two moving average lengths |
 | `risk` | Limits for position size and losses, in percent |
 | `fees` | The trading fee, in percent |
 | `backtest` | The starting money and the dates of a backtest, which are also the dates of the price download |
-| `optimizer` | The window lengths that the optimizer tries, the days of its rounds, and the trades that a pair needs |
+| `optimizer` | The bar sizes and window lengths that the optimizer tries, the days of its rounds, the trades that a result needs, and whether the bot may stay out |
 | `alpaca` | The limit for requests to Alpaca |
+
+### Change the bar size
+
+The strategy can trade on bars of `1Min`, `5Min`, `15Min`, `1Hour`, `2Hour`, or `1Day`.
+To change the size, write another one into `settings.toml`, for example like this.
+
+```toml
+bar_size = "1Hour"
+```
+
+You do not need a new download for this.
+The price file always holds 1-minute bars, and the bot builds the longer bars from them.
+The two window lengths of the strategy count bars, so with `1Hour` a window of 30 means 30 hours.
+
+### API keys
 
 The file `.env` is for the two Alpaca API keys.
 The price download needs them to read the details of the coin.
@@ -123,7 +138,7 @@ The backtest and the optimizer do not need them.
 Create the keys in the paper trading account on the Alpaca website and write them into the file.
 Use only paper trading keys.
 
-Both copies stay on your computer.
+Both `settings.toml` and `.env` stay on your computer.
 Git ignores them, and they are not copied into the Docker image.
 
 ## Download prices
@@ -135,7 +150,9 @@ Then run this command in the project folder, with the virtual environment activa
 tradingbot download
 ```
 
-The coin, the bar size, and the dates come from `settings.toml`.
+The coin and the dates come from `settings.toml`.
+The command always downloads 1-minute bars, whatever `bar_size` is.
+So one download is enough for every bar size.
 The end date itself is not included, and it must not be after today in UTC.
 One year of 1-minute bars takes about one minute and needs about 23 MB.
 
@@ -154,6 +171,7 @@ File:         data\history\alpaca\BTC-USD_1Min.parquet
 
 | Line | What it means |
 |---|---|
+| `Bar size` | The size of the saved bars, which is always one minute |
 | `Dates` | The first day and the end date, which is not included |
 | `Bars saved` | The number of price bars in the file |
 | `Bars missing` | How many bars a complete period would have in addition. Alpaca did not send them, or they were broken and skipped |
@@ -162,7 +180,7 @@ File:         data\history\alpaca\BTC-USD_1Min.parquet
 Some missing bars are normal, because Alpaca does not have a bar for every minute.
 Each skipped bar is shown as a warning with its time and the reason.
 
-A new download with the same coin and bar size replaces the old file, but only when it is complete.
+A new download of the same coin replaces the old file, but only when it is complete.
 After an error or Ctrl+C, the old file stays as it was.
 All messages are also saved in `data/logs`, with one file per UTC day.
 
@@ -176,7 +194,8 @@ tradingbot backtest
 ```
 
 It needs no API keys and no internet.
-The coin, the dates, the strategy, the risk limits, and the fee come from `settings.toml`.
+The coin, the bar size, the dates, the strategy, the risk limits, and the fee come from `settings.toml`.
+You can [change the bar size](#change-the-bar-size) and run the command again without a new download.
 At the end it prints a report. This is the report for the made-up sample prices.
 
 ```
@@ -212,18 +231,18 @@ The bot shows what a strategy would have done with past prices, and it makes no 
 | `Run` | The number of the run in the database |
 | `Coin` | The coin and the currency it is priced in |
 | `Strategy` | The strategy and the number of bars in its short and its long moving average |
-| `Bar size` | How much time one price bar covers |
-| `First bar`, `Last bar` | The start times of the first and the last price bar that was used |
+| `Bar size` | The size of the bars that the strategy traded on |
+| `First bar`, `Last bar` | The start times of the first and the last saved 1-minute bar that was used |
 | `Start value` | The money at the start |
 | `End value` | The cash and the value of any coins at the end |
 | `Profit or loss` | The end value minus the start value. All fees are already included |
-| `Coin price change` | How much the price of the coin changed in the same time, for comparison |
+| `Coin price change` | How much the price of the coin changed in the same time. The bot puts only a part of its money into the coin (`max_position_pct`), so this number is for orientation and not a direct comparison |
 | `Finished trades` | The number of buys that were followed by a sale |
 | `Trades with profit` | How many of these trades earned money after fees |
 | `Stop-loss sales` | How many sales happened because the price fell too far below the buy price |
 | `Blocked buys` | How many buys the risk limits did not allow |
 | `Largest trade loss` | The most money that was lost on one trade |
-| `Largest drop` | The largest fall of the account below its highest value so far, measured once per hour |
+| `Largest drop` | The largest fall of the account below its highest value so far, measured once per hour, or once per bar if the bars are longer |
 | `Fees` | All fees together. Fees that were taken in the coin are turned into the currency |
 | `Open position` | Whether coins were still held at the end |
 | `Report file` | The same report with exact numbers |
@@ -235,7 +254,8 @@ Run only one backtest at a time, because a second one cannot write to the databa
 
 ## Find better settings
 
-The optimizer tries many pairs of window lengths for the moving averages and tests the best ones on new prices.
+The optimizer tries many combinations of a bar size and two window lengths, and tests the best ones on new prices.
+It also decides if it is better not to trade at all.
 [Download the prices](#download-prices) first, or use the [sample prices](#try-it-without-an-alpaca-account).
 Then run this command in the project folder, with the virtual environment activated.
 
@@ -251,17 +271,33 @@ After Ctrl+C it can take some seconds until it stops.
 
 ### How the rounds work
 
-A pair of windows that was good on old prices can be bad on new ones.
-So the optimizer never tests a pair on the same days that were used to choose it.
+A combination that was good on old prices can be bad on new ones.
+So the optimizer never tests a combination on the same days that were used to choose it.
 
 1. It splits the dates of the backtest into rounds. Each round has training days, followed by test days.
-2. On the training days it tries every pair and chooses the one with the highest value at the end. Pairs with fewer trades than `min_trades` are ignored.
-3. On the test days it trades with the chosen pair. These prices were not used for choosing.
+2. On the training days it tries every combination and makes the two decisions below.
+3. On the test days it trades with the best combination, or it does not trade. These prices were not used for the decisions.
 4. The next round starts later by the number of test days, so the tests follow each other without a gap.
 
 Every training starts with the same money.
 Every test starts with the money that the test before it had at its end.
 Days at the end that are not enough for a complete round are not used.
+
+### The two decisions
+
+**Which combination is the best?**
+The optimizer tries every size from `bar_sizes` with all window lengths.
+The best combination is the one with the most money at the end of the training days, after fees.
+Combinations with fewer trades than `min_trades` are ignored, because a few trades can be good only by luck.
+
+**Is it better to trade or to stay out?**
+Even the best combination can lose money.
+If it made no profit on the training days, the bot does not trade on the test days and keeps its money.
+If no combination had enough trades, it does not trade either.
+
+Staying out protects against settings that already lost money.
+But it can also miss good days, because a loss on the training days does not mean a loss on the next days.
+To always trade with the best combination, write `can_stay_out = false` into `settings.toml`.
 
 ### The report
 
@@ -271,62 +307,83 @@ This is the report for the made-up sample prices.
 Optimizer finished
 Coin:                SAMPLE/USD
 Strategy:            ma_crossover
-Bar size:            1Min
 Training days:       3 per round
 Test days:           1 per round
-Window pairs:        27
+Bar sizes:           1Min, 5Min, 15Min
+Combinations:        81
+Staying out:         allowed
 
-Round  First test day  Last test day  Windows     Training      Test  Trades
-    1  2025-11-04      2025-11-04     20 and 100    -1.40%    -0.29%       7
-    2  2025-11-05      2025-11-05     25 and 100    -1.52%    -0.38%       9
-    3  2025-11-06      2025-11-06     25 and 80     -1.21%    -0.64%       9
-    4  2025-11-07      2025-11-07     30 and 100    -1.00%    -0.29%       7
+Round  Test from   Test to     Bar size  Windows     Training      Test  Trades  Reason
+    1  2025-11-04  2025-11-04  5Min      25 and 40     -0.33%  no trade       0  no profit
+    2  2025-11-05  2025-11-05  5Min      5 and 80      -0.52%  no trade       0  no profit
+    3  2025-11-06  2025-11-06  5Min      5 and 60      -0.34%  no trade       0  no profit
+    4  2025-11-07  2025-11-07  5Min      20 and 40     -0.39%  no trade       0  no profit
+"no profit" means: Even the best combination made no profit on the training days.
 
 Tested days:         2025-11-04 to 2025-11-07
 Start value:         10,000.00 USD
-End value:           9,840.71 USD
-Profit or loss:      -159.29 USD (-1.59%)
-Test trades:         32
+End value:           10,000.00 USD
+Profit or loss:      0.00 USD (0.00%)
+Test trades:         0
 Rounds with a gain:  0 of 4
-Average test result: -0.40%
-Standard deviation:  0.14%
+Rounds not traded:   4 of 4
+Traded bar sizes:    1Min 0, 5Min 0, 15Min 0
+Average test result: 0.00%
+Standard deviation:  0.00%
 
 For comparison, on the same days
+Current bar size:    1Min
 Current windows:     10 and 30
 Current end value:   9,442.59 USD (-5.57%)
 Current trades:      109
 Coin price change:   -6.60%
 
-Recommended windows: 30 and 100
-You can write these windows into settings.toml, as short_window and long_window.
+Recommendation:      do not trade now
+Even the best combination made no profit on the training days of the last round.
 All results are after fees. Past results are no promise for the future.
 Report file:         reports\optimizer_2026-12-31_14-05-09.json
 Rounds file:         reports\optimizer_2026-12-31_14-05-09_rounds.csv
 Time taken:          0 min 2 s
 ```
 
-**The recommended windows can still lose money.**
-In this example every round ends with a loss, and the recommended windows only lose less than the current ones.
+In this example the bot never trades, because even the best combinations lost money on the training days.
+
+If the bot traded in the last round, the recommendation shows the values to change instead, like in this example.
+
+```
+Recommendation:      write these values into settings.toml
+  bar_size = "5Min"
+  short_window = 20
+  long_window = 40
+```
+
+**Recommended values can still lose money.**
 
 | Part | What it means |
 |---|---|
 | `Training days`, `Test days` | The number of days in each round |
-| `Window pairs` | How many pairs were tried in each training |
-| `Windows` | The pair that was chosen in this round, or `none` if no pair had enough trades. Then nothing is traded in the test |
-| `Training` | The result of the chosen pair on the training days |
-| `Test` | The result of the same pair on the test days. This is the more honest number |
+| `Bar sizes` | The bar sizes that were tried |
+| `Combinations` | How many combinations of a bar size and two windows were tried in each training |
+| `Staying out` | Whether the bot may decide not to trade, from `can_stay_out` |
+| `Test from`, `Test to` | The first and the last test day of the round |
+| `Bar size`, `Windows` | The best combination of the training, or `none` if no combination had enough trades. It is also shown when the bot stayed out |
+| `Training` | The result of the best combination on the training days |
+| `Test` | The result of the same combination on the test days, or `no trade` if the bot stayed out. This is the more honest number |
 | `Trades` | The number of finished trades on the test days |
+| `Reason` | Why the bot stayed out. The meaning is explained below the table |
 | `Tested days` | The first and the last day of all tests |
 | `Start value`, `End value` | The money before the first test and after the last one |
 | `Profit or loss` | The end value minus the start value |
 | `Test trades` | The finished trades of all tests together |
 | `Rounds with a gain` | How many tests ended with more money than they started with |
-| `Average test result` | The average of the numbers in the column `Test` |
+| `Rounds not traded` | In how many rounds the bot stayed out |
+| `Traded bar sizes` | In how many rounds each bar size was traded |
+| `Average test result` | The average of all test results. A round without trading counts as 0% |
 | `Standard deviation` | How different the test results are from each other. A small number means that they are similar |
-| `Current windows` | The windows from the `strategy` section of `settings.toml` |
-| `Current end value`, `Current trades` | What these windows would have done on all test days in one go |
-| `Coin price change` | How much the price of the coin changed on the test days |
-| `Recommended windows` | The chosen pair of the last round, because it was trained on the newest prices |
+| `Current bar size`, `Current windows` | The values from the sections `market` and `strategy` of `settings.toml` |
+| `Current end value`, `Current trades` | What these values would have done on all test days in one go, without staying out |
+| `Coin price change` | How much the price of the coin changed on the test days. The bot puts only a part of its money into the coin (`max_position_pct`), so this number is for orientation and not a direct comparison |
+| `Recommendation` | The decision of the last round, because it was trained on the newest prices |
 | `Report file` | The same report with exact numbers |
 | `Rounds file` | A table with one line for each round |
 | `Time taken` | How long the command ran |
@@ -368,6 +425,7 @@ tradingbot optimize
 The numbers should be the same as in [Run a backtest](#run-a-backtest) and [Find better settings](#find-better-settings).
 Only the run number, the names of the optimizer files, and the time taken can be different.
 The sample settings use only 3 training days and 1 test day, because the sample has only seven days.
+They also leave out the longer bar sizes, because three days of long bars give too few trades.
 
 To use real prices later, copy `settings.example.toml` to `settings.toml` again and follow [Download prices](#download-prices).
 
@@ -444,7 +502,7 @@ automated-trading-bot/
 │       ├── logging_setup.py       log messages in the terminal and daily files
 │       ├── models.py              data types for coins, prices, orders, and trades
 │       ├── numbers.py             exact numbers for prices and amounts
-│       ├── optimizer.py           searches for the best windows in rounds
+│       ├── optimizer.py           searches for the best bar size and windows in rounds
 │       ├── optimizer_report.py    creates the report of the optimizer
 │       ├── ratelimit.py           pause between requests
 │       ├── report.py              creates the report of a backtest
@@ -457,9 +515,10 @@ automated-trading-bot/
 │       ├── feeds/
 │       │   ├── __init__.py        marks the folder as a package
 │       │   ├── alpaca_download.py downloads past prices from Alpaca
+│       │   ├── bar_builder.py     builds longer bars from 1-minute bars
 │       │   ├── bar_checks.py      finds broken price bars
 │       │   ├── base.py            what every price feed must have
-│       │   ├── history.py         gives the saved bars between two dates
+│       │   ├── history.py         gives the bars between two dates in the wanted size
 │       │   └── memory.py          gives bars from a list
 │       ├── recorders/
 │       │   ├── __init__.py        marks the folder as a package
@@ -480,6 +539,7 @@ automated-trading-bot/
 │   │   └── test_optimizer.py         tests for the optimizer with the sample prices
 │   └── unit/
 │       ├── test_alpaca_download.py   tests for the download
+│       ├── test_bar_builder.py       tests for building longer bars
 │       ├── test_bar_checks.py        tests for finding broken bars
 │       ├── test_cli.py               tests for the version option
 │       ├── test_config.py            tests for settings and keys

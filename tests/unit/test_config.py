@@ -54,6 +54,8 @@ def test_example_backtest_optimizer_and_alpaca_load() -> None:
     settings = load_settings(EXAMPLE_PATH)
     assert settings.backtest.start == date(2025, 11, 1)
     assert settings.backtest.end == date(2026, 11, 1)
+    assert settings.optimizer.bar_sizes == ("1Min", "5Min", "15Min", "1Hour", "2Hour")
+    assert settings.optimizer.can_stay_out is True
     assert settings.optimizer.short_range == (5, 30, 5)
     assert settings.optimizer.long_range == (20, 100, 20)
     assert settings.optimizer.train_days == 60
@@ -141,7 +143,7 @@ def test_empty_text_gives_error(tmp_path: Path, old_text: str, new_text: str, se
     check_error(tmp_path, old_text, new_text, setting)
 
 
-@pytest.mark.parametrize("bar_size", ["1Min", "5Min", "15Min", "1Hour", "1Day"])
+@pytest.mark.parametrize("bar_size", ["1Min", "5Min", "15Min", "1Hour", "2Hour", "1Day"])
 def test_allowed_bar_size_is_loaded(tmp_path: Path, bar_size: str) -> None:
     """Check that every allowed bar size can be used."""
     new_text = f'bar_size = "{bar_size}"'
@@ -152,7 +154,8 @@ def test_allowed_bar_size_is_loaded(tmp_path: Path, bar_size: str) -> None:
 @pytest.mark.parametrize("bad_value", ['"2Min"', '"1min"', '" "', "5"])
 def test_wrong_bar_size_lists_allowed_values(tmp_path: Path, bad_value: str) -> None:
     """Check that the error for a wrong bar size lists the allowed values."""
-    expected_text = "market.bar_size must be one of these values: 1Min, 5Min, 15Min, 1Hour, 1Day"
+    allowed_sizes = "1Min, 5Min, 15Min, 1Hour, 2Hour, 1Day"
+    expected_text = f"market.bar_size must be one of these values: {allowed_sizes}"
     check_error(tmp_path, 'bar_size = "1Min"', f"bar_size = {bad_value}", expected_text)
 
 
@@ -268,6 +271,31 @@ def test_bad_range_gives_error(tmp_path: Path, old_text: str, setting: str, bad_
     """Check that a range needs three whole numbers with from not above to."""
     setting_name = setting.split(".")[1]
     check_error(tmp_path, old_text, f"{setting_name} = {bad_value}", setting)
+
+
+@pytest.mark.parametrize(
+    ("bad_value", "expected_text"),
+    [
+        ('"1Min"', "must be a list"),
+        ("[]", "must be a list with at least one"),
+        ('["1Min", "2Min"]', "must have only these values: 1Min, 5Min, 15Min, 1Hour, 2Hour, 1Day"),
+        ("[5]", "must have only these values"),
+        ('["1Min", "5Min", "1Min"]', 'must not have "1Min" twice'),
+    ],
+)
+def test_bad_bar_sizes_give_error(tmp_path: Path, bad_value: str, expected_text: str) -> None:
+    """Check a value that is not a list, an empty list, a wrong size, and a repeated size."""
+    old_text = 'bar_sizes = ["1Min", "5Min", "15Min", "1Hour", "2Hour"]'
+    new_text = f"bar_sizes = {bad_value}"
+    check_error(tmp_path, old_text, new_text, f"optimizer.bar_sizes {expected_text}")
+
+
+@pytest.mark.parametrize("bad_value", ['"true"', "1", "0"])
+def test_bad_can_stay_out_gives_error(tmp_path: Path, bad_value: str) -> None:
+    """Check that only true and false are allowed, and no numbers or text."""
+    new_text = f"can_stay_out = {bad_value}"
+    expected_text = "optimizer.can_stay_out must be true or false"
+    check_error(tmp_path, "can_stay_out = true", new_text, expected_text)
 
 
 @pytest.mark.usefixtures("empty_environment")

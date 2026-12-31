@@ -1,4 +1,4 @@
-"""Search for the best strategy windows with walk-forward validation."""
+"""Search for the best bar size and windows with walk-forward validation."""
 
 import logging
 import multiprocessing
@@ -11,8 +11,15 @@ from itertools import repeat
 from pathlib import Path
 
 from tradingbot.brokers.simulated import SimulatedBroker
-from tradingbot.config import ConfigError, OptimizerSettings, Settings
+from tradingbot.config import (
+    BAR_LENGTHS,
+    SAVED_BAR_SIZE,
+    ConfigError,
+    OptimizerSettings,
+    Settings,
+)
 from tradingbot.engine import Engine
+from tradingbot.feeds.bar_builder import build_longer_bars
 from tradingbot.feeds.history import HistoryFeed
 from tradingbot.feeds.memory import MemoryFeed
 from tradingbot.models import Bar, Fill, Instrument, Side
@@ -25,9 +32,10 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class WindowPair:
-    """The lengths of the short and the long moving average."""
+class Combination:
+    """A bar size with the lengths of the short and the long moving average."""
 
+    bar_size: str
     short_window: int
     long_window: int
 
@@ -44,21 +52,23 @@ class Round:
 
 
 @dataclass(frozen=True)
-class PairResult:
-    """The result of one pair of windows on some bars."""
+class CombinationResult:
+    """The result of trading with one combination."""
 
-    pair: WindowPair
+    combination: Combination
     end_value: Decimal
     finished_trades: int
 
 
 @dataclass(frozen=True)
 class RoundResult:
-    """The chosen pair of one round and the result of its test."""
+    """The best combination of one round and the result of its test."""
 
     round: Round
-    # The result of the training, or None if no pair had enough trades.
-    chosen: PairResult | None
+    # The result of the training, or None if no combination had enough trades.
+    best: CombinationResult | None
+    # The best combination is also kept when the bot stayed out and did not trade in the test.
+    traded: bool
     start_value: Decimal
     end_value: Decimal
     test_trades: int
@@ -67,9 +77,9 @@ class RoundResult:
 def optimize(settings: Settings, data_folder: Path) -> list[RoundResult]:
     """Train and test all rounds and return their results."""
     market = settings.market
-    history_path = get_history_path(data_folder, market.source, market.symbol, market.bar_size)
-    # Ranges without a valid pair should give an error before any worker process starts.
-    create_pairs(settings.optimizer)
+    history_path = get_history_path(data_folder, market.source, market.symbol, SAVED_BAR_SIZE)
+    # Ranges without a valid combination should give an error before any worker process starts.
+    create_combinations(settings.optimizer)
     rounds = create_rounds(
         settings.backtest.start,
         settings.backtest.end,
@@ -80,22 +90,23 @@ def optimize(settings: Settings, data_folder: Path) -> list[RoundResult]:
     return test_all_rounds(settings, history_path, rounds, trainings)
 
 
-def create_pairs(optimizer: OptimizerSettings) -> list[WindowPair]:
-    """Return all pairs where the short window is smaller than the long window."""
+def create_combinations(optimizer: OptimizerSettings) -> list[Combination]:
+    """Return every bar size with all windows where the short one is smaller than the long one."""
     short_from, short_to, short_step = optimizer.short_range
     long_from, long_to, long_step = optimizer.long_range
-    pairs = []
-    # range() stops before its end, so 1 is added to include the last value.
-    for short_window in range(short_from, short_to + 1, short_step):
-        for long_window in range(long_from, long_to + 1, long_step):
-            if short_window < long_window:
-                pairs.append(WindowPair(short_window, long_window))
-    if not pairs:
+    combinations = []
+    for bar_size in optimizer.bar_sizes:
+        # range() stops before its end, so 1 is added to include the last value.
+        for short_window in range(short_from, short_to + 1, short_step):
+            for long_window in range(long_from, long_to + 1, long_step):
+                if short_window < long_window:
+                    combinations.append(Combination(bar_size, short_window, long_window))
+    if not combinations:
         raise ConfigError(
             "optimizer.short_range and optimizer.long_range give no pair where the short window "
             "is smaller than the long window"
         )
-    return pairs
+    return combinations
 
 
 def create_rounds(start: date, end: date, train_days: int, test_days: int) -> list[Round]:
@@ -117,16 +128,17 @@ def create_rounds(start: date, end: date, train_days: int, test_days: int) -> li
     return rounds
 
 
-def run_pair(
+def run_combination(
     settings: Settings,
     instrument: Instrument,
     bars: list[Bar],
     warmup_bars: list[Bar],
-    pair: WindowPair,
+    combination: Combination,
     cash: Decimal,
-) -> PairResult:
-    """Trade the bars with one pair of windows and return the result."""
-    strategy = MACrossover(pair.short_window, pair.long_window)
+) -> CombinationResult:
+    """Trade the bars with one combination and return the result."""
+    # The bars must already have the bar size of the combination.
+    strategy = MACrossover(combination.short_window, combination.long_window)
     # The signals of these bars are ignored. They only fill the averages.
     for bar in warmup_bars:
         strategy.on_bar(bar)
@@ -142,7 +154,7 @@ def run_pair(
         recorder=recorder,
     )
     engine.run()
-    return PairResult(pair, calculate_end_value(broker), count_sales(recorder.fills))
+    return CombinationResult(combination, calculate_end_value(broker), count_sales(recorder.fills))
 
 
 def calculate_end_value(broker: SimulatedBroker) -> Decimal:
@@ -165,7 +177,7 @@ def count_sales(fills: list[Fill]) -> int:
 
 def train_all_rounds(
     settings: Settings, history_path: Path, rounds: list[Round]
-) -> list[list[PairResult]]:
+) -> list[list[CombinationResult]]:
     """Train the rounds in parallel and return the results in the order of the rounds."""
     # The rounds can be trained in parallel, because every training starts with the same initial
     # cash and reads only its own days. No training needs the result of another one.
@@ -174,7 +186,7 @@ def train_all_rounds(
         # Windows always starts new processes from zero ("spawn"). Using the same way on every
         # system avoids copying a process in which the Parquet library already has threads.
         mp_context=multiprocessing.get_context("spawn"),
-        # The training tries many pairs, so messages about its single orders would fill the
+        # The training tries many combinations, so messages about its single orders would fill the
         # terminal. The tests run in the main process and still log them.
         initializer=logging.disable,
         initargs=(logging.WARNING,),
@@ -189,26 +201,49 @@ def train_all_rounds(
 
 def train_from_file(
     settings: Settings, history_path: Path, current_round: Round
-) -> list[PairResult]:
+) -> list[CombinationResult]:
     """Read the training days of one round and train on them, inside a worker process."""
     # A new process can only find functions at the top level of a module, so this is not inside
     # train_all_rounds. It gets the path and not the bars, so each process holds only the bars
     # of its own round, and no bars are copied between the processes.
-    feed = HistoryFeed(history_path, current_round.train_start, current_round.test_start)
+    # The file is read only once, and the longer bars are built from the bars in memory.
+    feed = create_feed(
+        history_path, current_round.train_start, current_round.test_start, SAVED_BAR_SIZE
+    )
     return train_round(settings, feed.instrument, list(feed.bars()))
 
 
-def train_round(settings: Settings, instrument: Instrument, bars: list[Bar]) -> list[PairResult]:
-    """Run all pairs on the training bars and return their results."""
+def create_feed(history_path: Path, start: date, end: date, bar_size: str) -> HistoryFeed:
+    """Create a feed that gives bars of the wanted size."""
+    return HistoryFeed(history_path, start, end, BAR_LENGTHS[bar_size])
+
+
+def train_round(
+    settings: Settings, instrument: Instrument, saved_bars: list[Bar]
+) -> list[CombinationResult]:
+    """Run all combinations on the training days and return their results."""
+    bars_by_size = build_bars_by_size(settings.optimizer.bar_sizes, saved_bars)
+    cash = settings.backtest.initial_cash
     results = []
-    for pair in create_pairs(settings.optimizer):
-        result = run_pair(settings, instrument, bars, [], pair, settings.backtest.initial_cash)
-        results.append(result)
+    for combination in create_combinations(settings.optimizer):
+        bars = bars_by_size[combination.bar_size]
+        results.append(run_combination(settings, instrument, bars, [], combination, cash))
     return results
 
 
-def choose_best(results: list[PairResult], min_trades: int) -> PairResult | None:
-    """Return the result with the highest end value, or None if no pair has enough trades."""
+def build_bars_by_size(bar_sizes: tuple[str, ...], saved_bars: list[Bar]) -> dict[str, list[Bar]]:
+    """Build the bars of every size from the saved 1-minute bars."""
+    bars_by_size = {}
+    for bar_size in bar_sizes:
+        if bar_size == SAVED_BAR_SIZE:
+            bars_by_size[bar_size] = saved_bars
+        else:
+            bars_by_size[bar_size] = list(build_longer_bars(saved_bars, BAR_LENGTHS[bar_size]))
+    return bars_by_size
+
+
+def choose_best(results: list[CombinationResult], min_trades: int) -> CombinationResult | None:
+    """Return the result with the highest end value, or None if none has enough trades."""
     best = None
     for result in results:
         if result.finished_trades < min_trades:
@@ -219,11 +254,21 @@ def choose_best(results: list[PairResult], min_trades: int) -> PairResult | None
     return best
 
 
+def should_trade(settings: Settings, best: CombinationResult | None) -> bool:
+    """Decide whether to trade on the test days, using only the result of the training."""
+    if best is None:
+        return False
+    if not settings.optimizer.can_stay_out:
+        return True
+    # Without a profit on the training days, keeping the money was at least as good as trading.
+    return best.end_value > settings.backtest.initial_cash
+
+
 def test_all_rounds(
     settings: Settings,
     history_path: Path,
     rounds: list[Round],
-    trainings: list[list[PairResult]],
+    trainings: list[list[CombinationResult]],
 ) -> list[RoundResult]:
     """Test the rounds one after the other and return their results."""
     # The tests cannot run in parallel, because each one starts with the cash that the test
@@ -231,8 +276,8 @@ def test_all_rounds(
     cash = settings.backtest.initial_cash
     round_results = []
     for current_round, training in zip(rounds, trainings):
-        chosen = choose_best(training, settings.optimizer.min_trades)
-        round_result = test_round(settings, history_path, current_round, chosen, cash)
+        best = choose_best(training, settings.optimizer.min_trades)
+        round_result = test_round(settings, history_path, current_round, best, cash)
         round_results.append(round_result)
         cash = round_result.end_value
     return round_results
@@ -242,42 +287,51 @@ def test_round(
     settings: Settings,
     history_path: Path,
     current_round: Round,
-    chosen: PairResult | None,
+    best: CombinationResult | None,
     cash: Decimal,
 ) -> RoundResult:
-    """Run the chosen pair on the test days, or keep the cash if there is no pair."""
-    if chosen is None:
-        return RoundResult(current_round, None, cash, cash, 0)
-    result = run_test_days(settings, history_path, current_round, chosen.pair, cash)
-    return RoundResult(current_round, chosen, cash, result.end_value, result.finished_trades)
+    """Trade with the best combination on the test days, or stay out and keep the cash."""
+    if not should_trade(settings, best):
+        return RoundResult(current_round, best, False, cash, cash, 0)
+    result = run_test_days(settings, history_path, current_round, best.combination, cash)
+    return RoundResult(current_round, best, True, cash, result.end_value, result.finished_trades)
 
 
 def test_current_settings(
     settings: Settings, history_path: Path, rounds: list[Round]
-) -> PairResult:
-    """Run the windows from the strategy section on all test days in one go."""
+) -> CombinationResult:
+    """Run the current bar size and windows on all test days in one go."""
     # The test days have no gaps, so they can be used like the test of one long round.
     long_round = replace(rounds[0], test_end=rounds[-1].test_end)
-    pair = WindowPair(settings.strategy.short_window, settings.strategy.long_window)
-    return run_test_days(settings, history_path, long_round, pair, settings.backtest.initial_cash)
+    strategy = settings.strategy
+    combination = Combination(settings.market.bar_size, strategy.short_window, strategy.long_window)
+    cash = settings.backtest.initial_cash
+    return run_test_days(settings, history_path, long_round, combination, cash)
 
 
 def run_test_days(
     settings: Settings,
     history_path: Path,
     current_round: Round,
-    pair: WindowPair,
+    combination: Combination,
     cash: Decimal,
-) -> PairResult:
-    """Run one pair on the test days of a round, after a warm-up on the bars before them."""
-    warmup_bars = read_warmup_bars(history_path, current_round, pair.long_window)
-    feed = HistoryFeed(history_path, current_round.test_start, current_round.test_end)
-    return run_pair(settings, feed.instrument, list(feed.bars()), warmup_bars, pair, cash)
+) -> CombinationResult:
+    """Run a combination on the test days of a round, after a warm-up on the bars before them."""
+    warmup_bars = read_warmup_bars(history_path, current_round, combination)
+    feed = create_feed(
+        history_path, current_round.test_start, current_round.test_end, combination.bar_size
+    )
+    bars = list(feed.bars())
+    return run_combination(settings, feed.instrument, bars, warmup_bars, combination, cash)
 
 
-def read_warmup_bars(history_path: Path, current_round: Round, long_window: int) -> list[Bar]:
-    """Return the last bars of the training days."""
-    feed = HistoryFeed(history_path, current_round.train_start, current_round.test_start)
+def read_warmup_bars(
+    history_path: Path, current_round: Round, combination: Combination
+) -> list[Bar]:
+    """Return the last bars of the training days, in the bar size of the combination."""
+    feed = create_feed(
+        history_path, current_round.train_start, current_round.test_start, combination.bar_size
+    )
     # One bar more than the long window gives the strategy two full averages, so it already has a
     # last difference. A deque with maxlen drops the oldest bar when it is full.
-    return list(deque(feed.bars(), maxlen=long_window + 1))
+    return list(deque(feed.bars(), maxlen=combination.long_window + 1))

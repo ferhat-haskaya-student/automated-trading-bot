@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from tradingbot.brokers.simulated import SimulatedBroker
-from tradingbot.config import Settings
+from tradingbot.config import BAR_LENGTHS, SAVED_BAR_SIZE, Settings
 from tradingbot.engine import Engine
 from tradingbot.feeds.history import HistoryFeed
 from tradingbot.recorders.sqlite import SqliteRecorder
@@ -22,8 +22,9 @@ GIT_TIMEOUT_SECONDS = 10
 def run_backtest(settings: Settings, data_folder: Path, database_path: Path) -> int:
     """Run a backtest, save it in the database, and return its run ID."""
     market = settings.market
-    history_path = get_history_path(data_folder, market.source, market.symbol, market.bar_size)
-    feed = HistoryFeed(history_path, settings.backtest.start, settings.backtest.end)
+    history_path = get_history_path(data_folder, market.source, market.symbol, SAVED_BAR_SIZE)
+    bar_length = BAR_LENGTHS[market.bar_size]
+    feed = HistoryFeed(history_path, settings.backtest.start, settings.backtest.end, bar_length)
     recorder = SqliteRecorder(database_path, feed.instrument)
     try:
         run_id = recorder.start_run(

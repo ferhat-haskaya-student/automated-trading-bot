@@ -14,7 +14,7 @@ from tradingbot.feeds import alpaca_download
 from tradingbot.storage import read_bars, read_instrument
 
 EXAMPLE_PATH = Path(__file__).parents[2] / "settings.example.toml"
-HISTORY_PATH = Path("data/history/alpaca/BTC-USD_1Hour.parquet")
+HISTORY_PATH = Path("data/history/alpaca/BTC-USD_1Min.parquet")
 FAKE_KEY = "fake-key-123"
 FAKE_SECRET = "fake-secret-456"
 
@@ -37,7 +37,7 @@ class FakeTradingClient:
 
 
 class FakeDataClient:
-    """Give back one bar per hour, or raise an error in the second block."""
+    """Give back one bar per minute, or raise an error in the second block."""
 
     # Tests change these values to get another answer.
     has_bars = True
@@ -59,7 +59,7 @@ class FakeDataClient:
         bar_time = request.start.replace(tzinfo=UTC)
         while bar_time <= request.end.replace(tzinfo=UTC):
             raw_bars.append(make_raw_bar(bar_time))
-            bar_time += timedelta(hours=1)
+            bar_time += timedelta(minutes=1)
         return {"BTC/USD": raw_bars}
 
 
@@ -89,8 +89,9 @@ def project_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
 
 
 def write_settings(end: str) -> None:
-    """Write settings with bars of one hour, from 2025-11-01 to the given end date."""
+    """Write settings with the dates from 2025-11-01 to the given end date."""
     text = EXAMPLE_PATH.read_text(encoding="utf-8")
+    # The download must save 1-minute bars, although the strategy trades on longer bars.
     text = text.replace('bar_size = "1Min"', 'bar_size = "1Hour"')
     text = text.replace('end = "2026-11-01"', f'end = "{end}"')
     Path("settings.toml").write_text(text, encoding="utf-8")
@@ -126,18 +127,18 @@ def test_download_saves_bars_and_prints_summary(capsys: pytest.CaptureFixture[st
     """Check the file, the summary, the log, and the exit code of a good download."""
     assert main() == 0
     bars = list(read_bars(HISTORY_PATH))
-    assert len(bars) == 167
+    assert len(bars) == 10079
     assert bars[0].time == datetime(2025, 11, 1, tzinfo=UTC)
-    assert bars[-1].time == datetime(2025, 11, 7, 23, tzinfo=UTC)
+    assert bars[-1].time == datetime(2025, 11, 7, 23, 59, tzinfo=UTC)
     assert bars[0].close == 100500
     assert read_instrument(HISTORY_PATH).symbol == "BTC/USD"
     assert capsys.readouterr().out.splitlines() == [
         "Download finished",
         "Coin:         BTC/USD",
-        "Bar size:     1Hour",
+        "Bar size:     1Min",
         "Dates:        2025-11-01 to 2025-11-08 (not included)",
-        "Bars saved:   167",
-        "Bars missing: 1 of 168",
+        "Bars saved:   10079",
+        "Bars missing: 1 of 10080",
         f"File:         {HISTORY_PATH}",
     ]
     assert "Skipped the bar at 2025-11-01T03:00:00+00:00" in read_log()

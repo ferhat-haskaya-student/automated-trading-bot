@@ -22,9 +22,9 @@ from requests.exceptions import (
     Timeout,
 )
 
-from tradingbot.config import ALLOWED_BAR_SIZES
+from tradingbot.config import SAVED_BAR_SIZE
 from tradingbot.feeds.alpaca_download import (
-    TIME_FRAMES,
+    SAVED_TIME_FRAME,
     DownloadError,
     add_time_limit,
     create_data_client,
@@ -141,7 +141,7 @@ def make_api_error(status_code: int) -> APIError:
 
 def run_download(client: FakeDataClient, start: date, end: date) -> list[Bar]:
     """Download all bars of a period with a fake client."""
-    return list(download_bars(client, BITCOIN, "1Min", start, end, FakeRateLimiter()))
+    return list(download_bars(client, BITCOIN, start, end, FakeRateLimiter()))
 
 
 def check_error(error: DownloadError, expected_text: str) -> None:
@@ -163,11 +163,9 @@ ERROR_CASES = [
 ]
 
 
-def test_every_allowed_bar_size_has_a_time_frame() -> None:
-    """Check that the settings and the download know the same bar sizes."""
-    assert tuple(TIME_FRAMES) == ALLOWED_BAR_SIZES
-    for bar_size, time_frame in TIME_FRAMES.items():
-        assert time_frame.value == bar_size
+def test_downloaded_and_saved_bars_have_the_same_size() -> None:
+    """Check that the time frame for Alpaca fits the size of the saved bars."""
+    assert SAVED_TIME_FRAME.value == SAVED_BAR_SIZE
 
 
 def test_data_client_has_no_keys_and_gives_raw_data() -> None:
@@ -260,14 +258,14 @@ def test_each_block_is_requested_after_waiting() -> None:
     """Check the requested times and that the rate limiter is used for each block."""
     client = FakeDataClient([[], []])
     limiter = FakeRateLimiter()
-    list(download_bars(client, BITCOIN, "1Hour", date(2025, 11, 1), date(2025, 11, 8), limiter))
+    list(download_bars(client, BITCOIN, date(2025, 11, 1), date(2025, 11, 8), limiter))
     assert limiter.wait_count == 2
     # The Alpaca library stores the UTC times without a time zone.
     assert client.requests[0].start == datetime(2025, 11, 1)
     assert client.requests[0].end == datetime(2025, 11, 5, 23, 59, 59)
     assert client.requests[1].start == datetime(2025, 11, 6)
     assert client.requests[1].end == datetime(2025, 11, 7, 23, 59, 59)
-    assert client.requests[0].timeframe.value == "1Hour"
+    assert client.requests[0].timeframe.value == SAVED_BAR_SIZE
 
 
 def test_broken_bars_are_skipped_and_logged(caplog: pytest.LogCaptureFixture) -> None:

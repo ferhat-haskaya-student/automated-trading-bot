@@ -5,6 +5,7 @@ import logging
 import runpy
 import shutil
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,30 @@ def test_two_backtests_save_the_same_numbers() -> None:
     assert first_trades == Path("reports/run_2_trades.csv").read_text(encoding="utf-8")
     # One line for the column names and one for each trade.
     assert len(first_trades.splitlines()) == 1 + 188
+
+
+@pytest.mark.parametrize(
+    ("bar_size", "finished_trades", "stop_loss_sales", "end_value"),
+    [
+        ("15Min", 12, None, "9953.145875287463025"),
+        ("1Hour", 2, 1, "9900.918554987245875"),
+    ],
+)
+def test_longer_bars_are_built_from_the_same_file(
+    bar_size: str, finished_trades: int, stop_loss_sales: int | None, end_value: str
+) -> None:
+    """Check the report when the strategy trades on longer bars."""
+    text = Path("settings.toml").read_text(encoding="utf-8")
+    assert text.count('bar_size = "1Min"') == 1
+    text = text.replace('bar_size = "1Min"', f'bar_size = "{bar_size}"')
+    Path("settings.toml").write_text(text, encoding="utf-8")
+    assert main() == 0
+    report = json.loads(Path("reports/run_1.json").read_text(encoding="utf-8"))
+    assert report["bar_size"] == bar_size
+    assert report["finished_trades"] == finished_trades
+    assert Decimal(report["end_value"]) == Decimal(end_value)
+    if stop_loss_sales is not None:
+        assert report["stop_loss_sales"] == stop_loss_sales
 
 
 def test_missing_settings_give_error() -> None:

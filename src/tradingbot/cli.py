@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tradingbot import __version__
 from tradingbot.backtest import run_backtest
-from tradingbot.config import BAR_LENGTHS, ConfigError, Settings, load_settings
+from tradingbot.config import BAR_LENGTHS, SAVED_BAR_SIZE, ConfigError, Settings, load_settings
 from tradingbot.feeds.alpaca_download import (
     DownloadError,
     create_data_client,
@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", title="commands")
     commands.add_parser("download", help="download past prices and save them to a file")
     commands.add_parser("backtest", help="test the strategy on saved prices and save a report")
-    commands.add_parser("optimize", help="search for better windows on saved prices")
+    commands.add_parser("optimize", help="search for better settings on saved prices")
     return parser
 
 
@@ -97,9 +97,8 @@ def download_prices() -> None:
     """Download the bars from the settings, save them, and print a summary."""
     settings = load_settings(SETTINGS_PATH)
     check_end_date(settings.backtest.end)
-    path = get_history_path(
-        DATA_FOLDER, settings.market.source, settings.market.symbol, settings.market.bar_size
-    )
+    market = settings.market
+    path = get_history_path(DATA_FOLDER, market.source, market.symbol, SAVED_BAR_SIZE)
     saved_count = download_to_file(settings, path)
     print_summary(settings, saved_count, path)
 
@@ -117,18 +116,17 @@ def download_to_file(settings: Settings, path: Path) -> int:
     bars = download_bars(
         create_data_client(),
         instrument,
-        settings.market.bar_size,
         settings.backtest.start,
         settings.backtest.end,
         RateLimiter(settings.alpaca.max_requests_per_minute),
     )
-    return save_bars(path, instrument, settings.market.bar_size, bars)
+    return save_bars(path, instrument, SAVED_BAR_SIZE, bars)
 
 
 def count_complete_bars(settings: Settings) -> int:
     """Return how many bars the period has when none is missing."""
     period = settings.backtest.end - settings.backtest.start
-    return period // BAR_LENGTHS[settings.market.bar_size]
+    return period // BAR_LENGTHS[SAVED_BAR_SIZE]
 
 
 def print_summary(settings: Settings, saved_count: int, path: Path) -> None:
@@ -136,7 +134,7 @@ def print_summary(settings: Settings, saved_count: int, path: Path) -> None:
     complete_count = count_complete_bars(settings)
     print("Download finished")
     print(f"Coin:         {settings.market.symbol}")
-    print(f"Bar size:     {settings.market.bar_size}")
+    print(f"Bar size:     {SAVED_BAR_SIZE}")
     print(f"Dates:        {settings.backtest.start} to {settings.backtest.end} (not included)")
     print(f"Bars saved:   {saved_count}")
     print(f"Bars missing: {complete_count - saved_count} of {complete_count}")
@@ -163,7 +161,7 @@ def optimize_strategy() -> None:
     start_seconds = time.monotonic()
     settings = load_settings(SETTINGS_PATH)
     market = settings.market
-    history_path = get_history_path(DATA_FOLDER, market.source, market.symbol, market.bar_size)
+    history_path = get_history_path(DATA_FOLDER, market.source, market.symbol, SAVED_BAR_SIZE)
     round_results = optimize(settings, DATA_FOLDER)
     rounds = [result.round for result in round_results]
     current_result = test_current_settings(settings, history_path, rounds)

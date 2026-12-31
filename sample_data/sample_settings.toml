@@ -6,7 +6,10 @@
 [market]
 # The coin to trade and the currency it is priced in.
 symbol = "SAMPLE/USD"
-# How much time one price bar covers: "1Min", "5Min", "15Min", "1Hour", or "1Day".
+# The size of the price bars that the strategy trades on:
+# "1Min", "5Min", "15Min", "1Hour", "2Hour", or "1Day".
+# The price file always holds 1-minute bars, and longer bars are built from them.
+# So this value can be changed without a new download.
 bar_size = "1Min"
 # Only "alpaca" is supported so far. The sample prices do not come from Alpaca,
 # but the program looks for them in the folder data/history/alpaca.
@@ -44,6 +47,9 @@ start = "2025-11-01"
 end = "2025-11-08"
 
 [optimizer]
+# Bar sizes to try. Every size is tried with all window lengths.
+# Three training days are too short for longer bars, because they would give too few trades.
+bar_sizes = ["1Min", "5Min", "15Min"]
 # Short window lengths to try, written as [from, to, step].
 short_range = [5, 30, 5]
 # Long window lengths to try, written as [from, to, step].
@@ -55,6 +61,11 @@ train_days = 3
 test_days = 1
 # Ignore results that have fewer trades than this.
 min_trades = 10
+# If even the best combination of bar size and window lengths made no profit on the training days,
+# the bot does not trade on the test days and keeps its money.
+# Sometimes doing nothing is the best strategy.
+# Write true to allow this, or false to always trade with the best combination.
+can_stay_out = true
 
 [alpaca]
 # The most requests the bot may send to Alpaca in one minute.
