@@ -13,9 +13,11 @@ from tradingbot import storage
 from tradingbot.models import Bar, Instrument
 from tradingbot.storage import (
     StorageError,
+    calculate_file_hash,
     get_history_path,
     read_bars,
     read_instrument,
+    read_time_range,
     save_bars,
 )
 
@@ -100,11 +102,13 @@ def test_file_that_cannot_be_replaced_gives_error(tmp_path: Path) -> None:
 
 
 def check_read_error(path: Path, expected_text: str) -> None:
-    """Check that both read functions give a StorageError with the expected text."""
+    """Check that all read functions give a StorageError with the expected text."""
     with pytest.raises(StorageError, match=expected_text):
         read_instrument(path)
     with pytest.raises(StorageError, match=expected_text):
         list(read_bars(path))
+    with pytest.raises(StorageError, match=expected_text):
+        read_time_range(path)
 
 
 def test_missing_file_gives_error(tmp_path: Path) -> None:
@@ -124,3 +128,29 @@ def test_parquet_file_of_another_program_gives_error(tmp_path: Path) -> None:
     path = tmp_path / "bars.parquet"
     pq.write_table(pa.table({"number": [1, 2]}), path)
     check_read_error(path, "is broken")
+
+
+@pytest.mark.parametrize("count", [1, 5])
+def test_time_range_is_the_first_and_the_last_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    """Check the time range of a file with one bar and with more than one block."""
+    monkeypatch.setattr(storage, "BLOCK_SIZE", 2)
+    path = tmp_path / "bars.parquet"
+    bars = make_bars(count)
+    save_bars(path, BITCOIN, "1Min", bars)
+    assert read_time_range(path) == (bars[0].time, bars[-1].time)
+
+
+def test_file_hash_is_the_known_sha256(tmp_path: Path) -> None:
+    """Check the hash of the text abc, which is a published example."""
+    path = tmp_path / "file.txt"
+    path.write_bytes(b"abc")
+    expected_hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert calculate_file_hash(path) == expected_hash
+
+
+def test_hash_of_a_missing_file_gives_error(tmp_path: Path) -> None:
+    """Check that a missing file is reported."""
+    with pytest.raises(StorageError, match="not found"):
+        calculate_file_hash(tmp_path / "bars.parquet")

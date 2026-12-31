@@ -1,8 +1,9 @@
 """Save price bars to Parquet files and read them back."""
 
+import hashlib
 import os
 from collections.abc import Iterable, Iterator
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from itertools import batched
 from pathlib import Path
@@ -30,7 +31,7 @@ READ_ERRORS = (OSError, pa.ArrowException, KeyError, InvalidOperation)
 
 
 class StorageError(Exception):
-    """A problem while saving or reading price bars."""
+    """A problem while saving or reading data."""
 
 
 def get_history_path(data_folder: Path, source: str, symbol: str, bar_size: str) -> Path:
@@ -121,6 +122,31 @@ def read_bars(path: Path) -> Iterator[Bar]:
         raise create_read_error(path) from error
 
 
+def read_time_range(path: Path) -> tuple[datetime, datetime]:
+    """Return the time of the first and the last saved bar."""
+    check_file_exists(path)
+    try:
+        with pq.ParquetFile(path) as file:
+            # The other columns are not needed, so they are not read.
+            times = file.read(columns=["time"])["time"]
+        first_time = times[0].as_py().astimezone(UTC)
+        last_time = times[-1].as_py().astimezone(UTC)
+    except READ_ERRORS as error:
+        raise create_read_error(path) from error
+    return first_time, last_time
+
+
+def calculate_file_hash(path: Path) -> str:
+    """Return the SHA-256 hash of a file as text."""
+    check_file_exists(path)
+    try:
+        with path.open("rb") as file:
+            # file_digest reads the file in blocks, so a large file does not fill the memory.
+            return hashlib.file_digest(file, "sha256").hexdigest()
+    except OSError as error:
+        raise StorageError(f"Could not read {path}: {error}") from error
+
+
 def create_bar(row: dict, symbol: str) -> Bar:
     """Turn one row of the file back into a bar."""
     return Bar(
@@ -137,7 +163,7 @@ def create_bar(row: dict, symbol: str) -> Bar:
 def check_file_exists(path: Path) -> None:
     """Raise StorageError if there is no file at the path."""
     if not path.is_file():
-        raise StorageError(f"Price file not found: {path}")
+        raise StorageError(f'Price file not found: {path}. Run "tradingbot download" first')
 
 
 def create_read_error(path: Path) -> StorageError:

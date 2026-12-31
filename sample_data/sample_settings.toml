@@ -1,0 +1,60 @@
+# Settings for a backtest with the sample prices in this folder.
+# The prices are made up. They are not real prices of any coin.
+# Copy this file to settings.toml in the project folder to use it.
+# All values ending in _pct and the fee are percent, so 10 means 10%.
+
+[market]
+# The coin to trade and the currency it is priced in.
+symbol = "SAMPLE/USD"
+# How much time one price bar covers: "1Min", "5Min", "15Min", "1Hour", or "1Day".
+bar_size = "1Min"
+# Only "alpaca" is supported so far. The sample prices do not come from Alpaca,
+# but the program looks for them in the folder data/history/alpaca.
+source = "alpaca"
+
+[strategy]
+# The trading strategy. Only "ma_crossover" (moving average crossover) is supported so far.
+name = "ma_crossover"
+# Number of bars in the short moving average. It must be smaller than long_window.
+short_window = 10
+# Number of bars in the long moving average.
+long_window = 30
+
+[risk]
+# The largest part of the account that one position may use.
+max_position_pct = 10
+# Sell when the price falls this far below the buy price.
+stop_loss_pct = 3
+# How far the limit price is set below the stop price.
+stop_limit_offset_pct = 0.5
+# Stop buying for the rest of the day after losing this part of the account. Selling still works.
+daily_loss_pct = 5
+
+[fees]
+# The fee that Alpaca takes from each trade.
+alpaca = 0.25
+
+[backtest]
+# The amount of money at the start of a backtest.
+initial_cash = 10000
+# The start date of the backtest, written as year-month-day.
+start = "2025-11-01"
+# The end date of the backtest. It must be after the start date.
+# The end date itself is not included, so the last day is the day before it.
+end = "2025-11-08"
+
+[optimizer]
+# Short window lengths to try, written as [from, to, step].
+short_range = [5, 30, 5]
+# Long window lengths to try, written as [from, to, step].
+long_range = [20, 100, 20]
+# Number of days used to find the best window lengths.
+train_days = 60
+# Number of days after that used to test them on new data.
+test_days = 14
+# Ignore results that have fewer trades than this.
+min_trades = 10
+
+[alpaca]
+# The most requests the bot may send to Alpaca in one minute.
+max_requests_per_minute = 200
