@@ -191,12 +191,24 @@ def train_all_rounds(
         initializer=logging.disable,
         initargs=(logging.WARNING,),
     ) as executor:
-        # repeat() gives the same settings and the same path to every round.
-        results = executor.map(train_from_file, repeat(settings), repeat(history_path), rounds)
-        for current_round, training in zip(rounds, results):
-            trainings.append(training)
-            logger.info("Trained round %d of %d", current_round.number, len(rounds))
+        try:
+            # repeat() gives the same settings and the same path to every round.
+            results = executor.map(train_from_file, repeat(settings), repeat(history_path), rounds)
+            for current_round, training in zip(rounds, results):
+                trainings.append(training)
+                logger.info("Trained round %d of %d", current_round.number, len(rounds))
+        except KeyboardInterrupt:
+            stop_worker_processes()
+            raise
     return trainings
+
+
+def stop_worker_processes() -> None:
+    """Stop all worker processes without waiting for their results."""
+    # "docker stop" reaches only the main process. Without this, the workers would finish their
+    # rounds first, which can take longer than Docker waits before it kills the container.
+    for process in multiprocessing.active_children():
+        process.terminate()
 
 
 def train_from_file(

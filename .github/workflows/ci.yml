@@ -46,7 +46,22 @@ jobs:
 
       - name: Build the image
         # GitHub sets GITHUB_SHA to the current commit.
-        run: docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t tradingbot .
+        run: GIT_COMMIT="$GITHUB_SHA" docker compose build
 
-      - name: Check that the image starts
-        run: docker run --rm tradingbot --version
+      - name: Prepare the sample settings and prices
+        run: |
+          cp sample_data/sample_settings.toml settings.toml
+          mkdir -p data/history/alpaca reports
+          cp sample_data/SAMPLE-USD_1Min.parquet data/history/alpaca/
+          # The user in the container is not the user of this computer, so everyone may write.
+          chmod -R a+rwX data reports
+
+      - name: Run the backtest in the container
+        run: docker compose run --rm bot backtest
+
+      - name: Check the report of the backtest
+        # With -e, jq fails if the file is missing or the result is not true.
+        run: jq -e '.finished_trades == 188' reports/run_1.json
+
+      - name: Run the optimizer in the container
+        run: docker compose run --rm bot optimize

@@ -1,0 +1,31 @@
+services:
+  bot:
+    image: tradingbot
+    build:
+      context: .
+      args:
+        # The commit is saved with every backtest. It is "unknown" if the variable is not set.
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+
+    # The keys are given to the bot only when it starts, so they are never inside the image.
+    env_file:
+      - path: .env
+        # Only the download needs the keys. The backtest and the optimizer work without this file.
+        required: false
+
+    volumes:
+      # Prices, logs, the database, and reports stay on the computer when the container is deleted.
+      - ./data:/app/data
+      - ./reports:/app/reports
+      # If settings.toml is missing, the short form would create a folder with this name.
+      # The long form with create_host_path: false stops with an error instead.
+      # Docker Desktop on Windows can still create the folder. Then the bot itself shows an error.
+      - type: bind
+        source: ./settings.toml
+        target: /app/settings.toml
+        read_only: true
+        bind:
+          create_host_path: false
+
+    # The bot gets this time to stop and to write a last message. Then Docker kills the container.
+    stop_grace_period: 30s

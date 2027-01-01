@@ -20,14 +20,14 @@ A loss is a normal result of a backtest, and a good result on past prices says n
 | Settings file with checks | |
 | Logging in the terminal and in daily files | |
 | Automatic checks on GitHub | |
-| Docker image | |
+| All commands in Docker | |
 
 ## Requirements
 
 You need one of these two options.
 
 - Python 3.13 or newer and Git
-- Git and Docker, without Python (only for the help text and the version, not for the price download, the backtest, or the optimizer)
+- Git and Docker with Docker Compose 2.24 or newer, without Python. Docker Desktop already contains Docker Compose
 
 The price download also needs free API keys for an Alpaca paper trading account.
 The backtest and the optimizer need no keys, and you can [try them with sample prices](#try-it-without-an-alpaca-account).
@@ -267,7 +267,7 @@ It needs no API keys and no internet.
 All values come from `settings.toml`, and the command never changes this file.
 A year of 1-minute bars can take a few minutes.
 While it runs, the command shows one line for each trained round.
-After Ctrl+C it can take some seconds until it stops.
+You can stop it with Ctrl+C.
 
 ### How the rounds work
 
@@ -396,6 +396,8 @@ The time in the file names is the start of the run in UTC.
 The folder `sample_data` has seven days of made-up prices for a coin that does not exist.
 They are only for trying the program and say nothing about real markets.
 
+These steps are for Python. For Docker, see [Sample prices in Docker](#sample-prices-in-docker).
+
 Do the steps in [Setup](#setup) first.
 Then run these commands in the project folder, with the virtual environment activated.
 
@@ -431,29 +433,108 @@ To use real prices later, copy `settings.example.toml` to `settings.toml` again 
 
 ## Run with Docker
 
-The Docker image is only for the help text and the version so far.
-To download prices, run a backtest, or use the optimizer, use Python.
-
-Run these commands in the project folder.
+All commands of the bot also work in Docker, without Python on your computer.
+Run the Docker commands in the project folder.
 They are the same on Windows, Linux, and macOS.
 
-Build the image.
+### 1. Prepare the files
+
+Create `settings.toml` and `.env` as described in [Settings](#settings).
+Only the price download needs `.env`.
+To try the bot without an Alpaca account, do the steps in [Sample prices in Docker](#sample-prices-in-docker) instead.
+
+**Create `settings.toml` before you start the bot.**
+If the file is missing, Docker on Linux stops with the error `bind source path does not exist`.
+Docker Desktop on Windows can create an empty folder with the name `settings.toml` instead, and the bot then shows `Settings file not found`.
+In this case, delete the folder before you copy the file.
+
+On Linux, the folders `data` and `reports` must also exist, and the user in the container must be able to write to them.
+This user has the number 1000.
+These commands create the folders and allow every user of the computer to write to them.
+
+```bash
+mkdir -p data reports
+chmod -R a+rwX data reports
+```
+
+Without this, the bot stops with `Permission denied`.
+With Docker Desktop on Windows or macOS, this step is not needed.
+
+### 2. Build the image
 
 ```
-docker build -t tradingbot .
+docker compose build
 ```
 
-Show the help text.
+Build the image again after every change of the code.
+A change in `settings.toml` needs no new build.
 
-```
-docker run --rm tradingbot
+Every backtest saves the commit of the code in the database.
+In Docker it is `unknown`, unless you give it to the build like this.
+
+Windows PowerShell
+
+```powershell
+$env:GIT_COMMIT = git rev-parse HEAD
+docker compose build
 ```
 
-Show the version.
+Linux or macOS
 
+```bash
+GIT_COMMIT=$(git rev-parse HEAD) docker compose build
 ```
-docker run --rm tradingbot --version
+
+### 3. Run the commands
+
+| Command | What it does |
+|---|---|
+| `docker compose run --rm bot download` | [Downloads prices](#download-prices) |
+| `docker compose run --rm bot backtest` | [Runs a backtest](#run-a-backtest) |
+| `docker compose run --rm bot optimize` | [Finds better settings](#find-better-settings) |
+| `docker compose run --rm bot --version` | Shows the version |
+| `docker compose run --rm bot` | Shows the help text |
+
+With `--rm`, Docker deletes the container after the command.
+The prices, logs, the database, and the reports are not deleted, because they are saved in the folders `data` and `reports` on your computer.
+So you can use Python and Docker with the same files.
+
+To stop a command, press Ctrl+C.
+
+The bot does not run as root in the container.
+It can read `settings.toml` but not change it.
+The keys from `.env` are given to the container only when it starts, and they are never copied into the image.
+
+### Sample prices in Docker
+
+These steps need no Alpaca account and no `.env` file.
+[Build the image](#2-build-the-image) first.
+
+**Warning:** The first command replaces an existing `settings.toml`.
+If you already changed that file, make a copy of it first.
+
+Windows PowerShell
+
+```powershell
+Copy-Item sample_data\sample_settings.toml settings.toml
+New-Item -ItemType Directory -Force data\history\alpaca
+Copy-Item sample_data\SAMPLE-USD_1Min.parquet data\history\alpaca
+docker compose run --rm bot backtest
+docker compose run --rm bot optimize
 ```
+
+Linux or macOS
+
+```bash
+cp sample_data/sample_settings.toml settings.toml
+mkdir -p data/history/alpaca reports
+cp sample_data/SAMPLE-USD_1Min.parquet data/history/alpaca/
+chmod -R a+rwX data reports
+docker compose run --rm bot backtest
+docker compose run --rm bot optimize
+```
+
+The numbers should be the same as in [Run a backtest](#run-a-backtest) and [Find better settings](#find-better-settings).
 
 ## Tests and code checks
 
@@ -478,7 +559,7 @@ ruff format --check .
 ```
 
 GitHub runs the same checks after every push and for every pull request.
-It also builds the Docker image and checks that it starts.
+It also builds the Docker image and runs the backtest and the optimizer in a container with the sample prices.
 
 ## Project structure
 
@@ -561,6 +642,7 @@ automated-trading-bot/
 ├── .env.example                   example file for the API keys
 ├── .gitattributes                 line ending rules for Git
 ├── .gitignore                     files that Git ignores
+├── docker-compose.yml             connects the container with the settings, prices, and reports
 ├── Dockerfile                     steps to build the Docker image
 ├── pyproject.toml                 project details, dependencies, and tool settings
 ├── README.md                      this file
